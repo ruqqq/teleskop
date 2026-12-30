@@ -105,12 +105,13 @@ test "Escape clears the text, then hides the window" {
     }
 }
 
-test "new plugins keep the selection" {
+test "new plugins keep the selection and the notice" {
     provide { std.sys.MemFs } {
         let l = launcher()
         l.move_selection(3)
+        l.notice = "Hello"
         l.set_plugins(Plugins.start(environment()))
-        assert l.selected == 3
+        assert l.selected == 3 && l.notice == "Hello"
     }
 }
 

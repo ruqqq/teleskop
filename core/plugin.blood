@@ -43,6 +43,8 @@ pub enum Action {
     Copy { text: str }
     /// Look for new apps and files now.
     Refresh
+    /// Start Teleskop when the user logs in, or stop doing so.
+    StartAtLogin { on: bool }
     /// Stop Teleskop.
     Quit
 }

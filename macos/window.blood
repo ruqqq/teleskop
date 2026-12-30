@@ -26,11 +26,16 @@ priv struct Session {
     visible: bool = false
     /// Whether the panel has had the keyboard since it opened. See `lost_keyboard`.
     had_keyboard: bool = false
+    /// Close only when asked to. On the very first start macOS asks about folder access, which takes
+    /// the keyboard, and the window would be gone before the user had seen it.
+    stay_open: bool = false
     refresh: teleskop.RefreshState
     animations: bool
     last_frame: u64 = 0
     /// When to hide by itself, after saying "Copied".
     hide_at: Option<u64> = .None
+    /// In words, or empty if there is none.
+    shortcut: str = ""
     /// Said the next time the window opens.
     news: str = ""
     running: bool = true
@@ -46,7 +51,8 @@ pub enum Ended {
     SettingsChanged
 }
 
-pub fn run(env: teleskop.Environment) -> Ended
+/// `show_now` is for when the user opened the app, rather than macOS at login.
+pub fn run(env: teleskop.Environment, show_now: bool) -> Ended
 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let (w, h) = (teleskop.WIDTH.to_f32(), teleskop.panel_height().to_f32())
     // `NonActivating`: the program you were using stays in front and gets the keyboard back.
@@ -69,6 +75,7 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
     // shortcut would do nothing.
     present(app, mut scene, mut window)
     s.claim_shortcut(mut window, env)
+    if show_now && s.news.is_empty() { s.news = "Press ${s.shortcut} to open or close this" }
 
     teleskop.write_first_settings(env.config_path())
     let settings = teleskop.SettingsWatch.start(env.config_path())
@@ -80,11 +87,21 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
     scope {
         let worker = fork { teleskop.refresh_worker(requests, results, env) }
         refresher.request(mut s.refresh)
+        if show_now {
+            s.show(mut app, mut scene, mut window, refresher)
+            s.stay_open = true
+        }
         let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
         while s.running {
             let wait = if s.visible { WAIT_VISIBLE_MS } else { WAIT_HIDDEN_MS }
             if !window.poll_inputs(wait, mut events, mut scene, mut app, ui.OutlineText {}) { break }
-            for todo in app.take_todo() { s.perform(todo, mut app, mut scene, mut window, refresher) }
+            for i in 0..events.len() {
+                // Opened again from Finder or the Dock while already running.
+                if events[i].kind != ui.EV_REOPEN { continue }
+                events[i].kind = 0
+                if !s.visible { s.show(mut app, mut scene, mut window, refresher) }
+            }
+            for todo in app.take_todo() { s.perform(todo, mut app, mut scene, mut window, refresher, env) }
             if !s.visible {
                 match settings.look(env) {
                     .Same => {}
@@ -119,10 +136,14 @@ fn App.take_todo(mut a: App) -> Vec<Todo> { std.mem.replace(mut a.todo, []) }
 
 priv fn Session.claim_shortcut(mut s: Session, mut window: ui.Window, env: teleskop.Environment) needs { ui.WindowHost, std.sys.Stdio } {
     let wanted = teleskop.Hotkey.parse(env.config.hotkey)
-    if wanted is .Some(h) && claim(mut window, h) { return }
+    if wanted is .Some(h) && claim(mut window, h) {
+        s.shortcut = mac_label(h)
+        return
+    }
     let spare = teleskop.Hotkey.parse(SPARE_HOTKEY) ?? return
     s.news = if claim(mut window, spare) {
-        "Can't use '${env.config.hotkey}', so the shortcut is ${spare.label()}"
+        s.shortcut = mac_label(spare)
+        "Can't use '${env.config.hotkey}', so the shortcut is ${s.shortcut}"
     } else {
         "Can't use '${env.config.hotkey}'. Choose another shortcut in config.toml"
     }
@@ -140,7 +161,7 @@ priv fn Session.each_turn(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>
         if std.sys.Clock.now() >= at { s.hide() }
         return
     }
-    if s.lost_keyboard() {
+    if s.lost_keyboard() && !s.stay_open {
         s.hide()
         return
     }
@@ -171,7 +192,7 @@ priv fn Session.lost_keyboard(mut s: Session) -> bool needs { ui.WindowHost } {
     s.had_keyboard && !has_it
 }
 
-priv fn Session.perform(mut s: Session, todo: Todo, mut app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window, r: teleskop.Refresher)
+priv fn Session.perform(mut s: Session, todo: Todo, mut app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window, r: teleskop.Refresher, env: teleskop.Environment)
 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     match todo {
         .Hide => s.hide()
@@ -182,7 +203,7 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
             match app.launcher.choose(alternative) {
                 // Either there was nothing to choose, or the rows are now a question.
                 .Stay => app.jump()
-                .Do(action) => s.act(action, mut app, r)
+                .Do(action) => s.act(action, mut app, r, env)
             }
             scene.invalidate()
         }
@@ -221,11 +242,12 @@ priv fn Session.place(s: Session) needs { ui.WindowHost } {
 priv fn Session.hide(mut s: Session) needs { ui.WindowHost } {
     let _ = ui.WindowHost.set_visible(s.host, 0)
     s.visible = false
+    s.stay_open = false
     s.hide_at = .None
 }
 
-priv fn Session.act(mut s: Session, action: teleskop.Action, mut app: App, r: teleskop.Refresher)
-needs { ui.WindowHost, std.sys.Process, std.sys.Clock } {
+priv fn Session.act(mut s: Session, action: teleskop.Action, mut app: App, r: teleskop.Refresher, env: teleskop.Environment)
+needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     match action {
         .Copy(text) => {
             let ok = ui.WindowHost.clipboard_write(s.host, std.bytes.of_str(text)) == 1
@@ -235,6 +257,7 @@ needs { ui.WindowHost, std.sys.Process, std.sys.Clock } {
             r.request(mut s.refresh)
             s.say_and_hide(mut app, "Looking for new apps and files")
         }
+        .StartAtLogin(on) => app.launcher.notice = teleskop.set_autostart(env.home, env.program, on)
         .Quit => s.running = false
         other => {
             let command = teleskop.command_for(other, std.os.target()) ?? return

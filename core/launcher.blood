@@ -50,8 +50,10 @@ pub fn Launcher.set_plugins(mut l: Launcher, move plugins: Plugins) {
     l.plugins = plugins
     // Leave the question alone if one is being asked.
     if l.asking is .Some(_) { return }
-    let (selected, first) = (l.selected, l.first)
+    let (selected, first, notice) = (l.selected, l.first, l.notice.clone())
     l.set_text(l.text.clone())
+    // The user may not have read it yet.
+    l.notice = notice
     if selected < l.items.len() {
         l.selected = selected
         l.first = first
@@ -143,7 +145,7 @@ pub fn Launcher.primary_label(l: Launcher) -> str {
     match item.action {
         .Copy(_) => "Copy answer"
         .Launch(_) | .Open(_) | .Reveal(_) => "Open"
-        .Run(_) | .Refresh | .Quit => if l.asking is .Some(_) && l.selected != YES_ROW { "Go back" } else { "Run" }
+        .Run(_) | .Refresh | .StartAtLogin(_) | .Quit => if l.asking is .Some(_) && l.selected != YES_ROW { "Go back" } else { "Run" }
     }
 }
 

@@ -4,11 +4,20 @@ A small, fast launcher in the style of Raycast, for Linux and macOS. Press a sho
 
 It finds apps, files and folders, does sums, runs a few system commands (lock, sleep, restart) and searches the web. Each of those is a plugin.
 
-| | Linux (X11) | macOS |
-|---|---|---|
-| State | Working and tested | Working on macOS 27. Still to try there: refusing access to a folder, lock and sleep. See [docs/MAC_HANDOFF.md](docs/MAC_HANDOFF.md) |
+## Install on a Mac
 
-## Install
+You need macOS 15 or newer and a Mac with Apple silicon (M1 or later).
+
+1. Download the `.dmg` from the [latest release](https://github.com/ruqqq/teleskop/releases/latest) and open it.
+2. Drag Teleskop to Applications and open it there.
+3. Press **Option+Space** to open or close it from then on.
+4. To have it ready after every restart, search for "Start Teleskop at Login" and press Enter.
+
+Teleskop has no Dock icon and no menu. To stop it, search for "Quit Teleskop". To remove it, first choose "Stop Starting Teleskop at Login", then quit it and move the app to the Trash.
+
+Teleskop has no accounts and collects nothing. It goes online only when you choose a web search, and then through your browser.
+
+## Install on Linux, or build it yourself
 
 You need [Blood](https://blood-lang.org) 0.0.27 and a C compiler: Clang 16 or newer on Linux, Xcode Command Line Tools 16.3 or newer on a Mac.
 
@@ -17,16 +26,16 @@ You need [Blood](https://blood-lang.org) 0.0.27 and a C compiler: Clang 16 or ne
 ./install.sh    # copy it into place, start it, and start it at every login
 ```
 
-`./install.sh remove` undoes the second step.
+`./install.sh remove` undoes the second step. On a Mac, use either this or the download, not both.
 
 ## Use
 
 | Key | Does |
 |---|---|
-| Alt+Space (Option+Space) | Open or close |
+| Option+Space (Alt+Space on Linux) | Open or close |
 | Up, Down, Tab, Ctrl+P, Ctrl+N | Move the selection |
 | Enter | Open, run or copy |
-| Ctrl+Enter (Cmd+Enter) | The second action, such as "Show in folder" |
+| Cmd+Enter (Ctrl+Enter on Linux) | The second action, such as "Show in folder" |
 | Escape | Clear the text, then close |
 
 ### Change the shortcut and other settings
@@ -57,7 +66,7 @@ On Wayland, programs can't claim a shortcut for themselves. Add one for the comm
 
 The first time Teleskop looks for files, macOS asks whether it may read Desktop, Documents, Downloads and so on. The search for new files waits until you answer; apps, sums and commands work meanwhile. If you refuse, files in that folder are left out and nothing else changes. To change your mind, use System Settings, Privacy & Security, Files and Folders.
 
-macOS may ask again after you build and install a new version, because each build counts as a different program.
+If you build Teleskop yourself, macOS may ask again after each build, because it counts as a different program.
 
 ## Where things are
 
@@ -74,6 +83,7 @@ core/            Everything that is the same on both systems. Never opens a wind
   theme.blood      Colours and sizes for both windows
 linux/           The X11 window. Start at app.blood, the event loop.
 macos/           The macOS window. Start at window.blood, the event loop.
+  bundle/          What turns the program into an app: its icon and Info.plist
 ```
 
 `core` knows nothing about windows, and the two windows know nothing about each other. Files ending in `_tests.blood` double as examples of how to use the file they are named after.
@@ -160,6 +170,17 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 
 ## Known limits
 
+- On a Mac, "Lock Screen", "Sleep", a second display and refusing access to a folder haven't been tried yet. Please [report](https://github.com/ruqqq/teleskop/issues) what doesn't work.
+- "Lock Screen" on a Mac turns off the display. Whether it then asks for a password depends on your Lock Screen settings.
+- On Linux, Teleskop is tested on X11 only.
 - On Linux, apps show a coloured tile with a letter instead of their real icon. Files and folders do so on both systems.
 - On Linux, text you copied from Teleskop is gone when Teleskop quits, unless a clipboard manager runs.
 - Files that appear while Teleskop runs are found the next time you open it after a minute, or at once with "Refresh Teleskop".
+
+## Make a release
+
+`macos/release.sh` builds, signs and notarizes the disk image; the top of the file says what it needs. The version is in `macos/package.blood`.
+
+## Licence
+
+[MIT](LICENSE)

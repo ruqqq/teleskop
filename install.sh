@@ -45,22 +45,8 @@ install_macos() {
         echo "Removed. Settings and the file list are still in ~/.config/teleskop and ~/.cache/teleskop."
         return
     fi
-    mkdir -p "$app/Contents/MacOS" "$(dirname "$agent")"
-    install -m 755 bin/teleskop "$app/Contents/MacOS/teleskop"
-    # LSUIElement: no icon in the Dock and no menu bar of its own.
-    cat > "$app/Contents/Info.plist" <<END
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>CFBundleName</key><string>Teleskop</string>
-    <key>CFBundleIdentifier</key><string>local.teleskop</string>
-    <key>CFBundleExecutable</key><string>teleskop</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>LSUIElement</key><true/>
-    <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-END
+    mkdir -p "$(dirname "$agent")"
+    macos/bundle/make_app.sh bin/teleskop "$app"
     # Signed for this computer only, so that macOS remembers which folders you let it read.
     codesign --force --sign - "$app"
     cat > "$agent" <<END
@@ -68,7 +54,7 @@ END
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>Label</key><string>teleskop</string>
-    <key>ProgramArguments</key><array><string>$app/Contents/MacOS/teleskop</string></array>
+    <key>ProgramArguments</key><array><string>$app/Contents/MacOS/teleskop</string><string>background</string></array>
     <key>RunAtLoad</key><true/>
     <key>ProcessType</key><string>Interactive</string>
 </dict></plist>

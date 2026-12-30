@@ -18,4 +18,7 @@ pub fn key_code(key: str) -> Option<u32> {
     .Some(code)
 }
 
+/// The shortcut in the words Mac users know.
+pub fn mac_label(h: teleskop.Hotkey) -> str { h.label().replace("Super", "Cmd").replace("Alt", "Option") }
+
 pub fn modifiers(h: teleskop.Hotkey) -> ui.Mods { ui.Mods { cmd: h.super, shift: h.shift, opt: h.alt, ctrl: h.ctrl } }

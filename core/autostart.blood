@@ -1,0 +1,43 @@
+/// Starting Teleskop at login on a Mac. macOS starts whatever is described by the files in
+/// `~/Library/LaunchAgents`. On Linux, `install.sh` arranges this.
+namespace teleskop
+
+/// The same file that `install.sh` writes, so there is never more than one.
+pub fn autostart_file(home: str) -> str { "$home/Library/LaunchAgents/teleskop.plist" }
+
+/// Turns it on or off. Returns what to tell the user. `program` is the full path to start.
+pub fn set_autostart(home: str, program: str, on: bool) -> str needs { std.sys.Fs } {
+    let path = autostart_file(home)
+    if !on {
+        if !(std.sys.Fs.exists(path) ?? false) { return "Teleskop wasn't starting at login" }
+        return if (try std.sys.Fs.remove(path)).is_ok() { "Teleskop no longer starts at login" } else { "Could not change $path" }
+    }
+    if !stays_put(program) { return "Move Teleskop to your Applications folder first" }
+    let done = (try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(launch_agent(program)))?
+    }).is_ok()
+    if done { "Teleskop now starts at login" } else { "Could not write $path" }
+}
+
+/// `false` for a disk image, and for the hidden copy macOS runs when an app is opened straight
+/// from the Downloads folder. Neither is there after a restart.
+priv fn stays_put(program: str) -> bool {
+    program.starts_with("/") && !program.starts_with("/Volumes/") && !program.contains("/AppTranslocation/")
+}
+
+/// `background` keeps the window closed at login.
+priv fn launch_agent(program: str) -> str {
+    let safe = program.replace("&", "&amp;").replace("<", "&lt;")
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+        <key>Label</key><string>teleskop</string>
+        <key>ProgramArguments</key><array><string>$safe</string><string>background</string></array>
+        <key>RunAtLoad</key><true/>
+        <key>ProcessType</key><string>Interactive</string>
+    </dict></plist>
+
+    """
+}

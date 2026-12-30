@@ -1,0 +1,23 @@
+namespace teleskop
+
+test "starting at login can be turned on and off" {
+    provide { std.sys.MemFs } {
+        assert set_autostart("/Users/me", "/Applications/A & B.app/teleskop", true) == "Teleskop now starts at login"
+        let agent = std.sys.Fs.read_text(autostart_file("/Users/me"))?
+        assert agent.starts_with("<?xml")
+        assert agent.contains("<string>/Applications/A &amp; B.app/teleskop</string><string>background</string>")
+
+        assert set_autostart("/Users/me", "", false) == "Teleskop no longer starts at login"
+        assert !std.sys.Fs.exists(autostart_file("/Users/me"))?
+        assert set_autostart("/Users/me", "", false) == "Teleskop wasn't starting at login"
+    }
+}
+
+test "a copy that will be gone after a restart can't start at login" {
+    provide { std.sys.MemFs } {
+        for program in ["/Volumes/Teleskop/Teleskop.app/teleskop", "/private/var/x/AppTranslocation/y/teleskop", "bin/teleskop"] {
+            assert set_autostart("/Users/me", program, true) == "Move Teleskop to your Applications folder first"
+        }
+        assert !std.sys.Fs.exists(autostart_file("/Users/me"))?
+    }
+}

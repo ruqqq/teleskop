@@ -9,7 +9,7 @@ pub fn command_for(action: Action, os: std.os.Os) -> Option<Vec<str>> {
         .Launch(path) => .Some(if mac { ["open", path.clone()] } else { ["gio", "launch", path.clone()] })
         .Reveal(path) => .Some(if mac { ["open", "-R", path.clone()] } else { reveal_linux(path) })
         .Run(argv) => .Some(argv.clone())
-        .Copy(_) | .Refresh | .Quit => .None
+        .Copy(_) | .Refresh | .StartAtLogin(_) | .Quit => .None
     }
 }
 

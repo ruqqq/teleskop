@@ -52,6 +52,8 @@ priv fn macos() -> Vec<Command> {
     let restart = "tell application \"System Events\" to restart"
     let shut_down = "tell application \"System Events\" to shut down"
     [
+        Command { name: "Start Teleskop at Login", about: "Have it ready whenever you use this Mac", action: .StartAtLogin(true) }
+        Command { name: "Stop Starting Teleskop at Login", about: "Open it yourself instead", action: .StartAtLogin(false) }
         Command { name: "Lock Screen", about: "Turn off the display", action: .Run(["pmset", "displaysleepnow"]) }
         Command { name: "Sleep", about: "Suspend this Mac", action: .Run(["pmset", "sleepnow"]) }
         Command { name: "Restart", about: "Restart this Mac", action: .Run(["osascript", "-e", restart]), ask_first: true }

@@ -11,6 +11,8 @@ pub struct Environment {
     pub cache_dir: str
     /// Linux only: folders that hold an `applications` folder.
     pub data_dirs: Vec<str>
+    /// Where this program itself is.
+    pub program: str = ""
     pub config: Config
 }
 
@@ -23,6 +25,7 @@ pub fn Environment.read() -> Environment needs { std.sys.Env, std.sys.Fs, std.sy
         os
         config: Config.load(settings_file(config_dir), home, os)
         data_dirs: linux_data_dirs(home)
+        program: if std.os.argv0_bytes() is .Some(path) { path.to_str() ?? "" } else { "" }
         home
         config_dir
         cache_dir
