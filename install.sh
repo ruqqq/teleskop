@@ -74,7 +74,7 @@ END
 </dict></plist>
 END
     launchctl bootstrap "gui/$(id -u)" "$agent"
-    echo "Installed and started. Press Option+Space."
+    echo "Installed and started. Press Option+Space, or the shortcut in ~/.config/teleskop/config.toml."
 }
 
 case "$(uname)" in

@@ -13,6 +13,8 @@ pub enum Msg {
     Point { row: u64 }
     /// The mouse was pressed on this row.
     Pick { row: u64, alternative: bool }
+    /// The mouse wheel or trackpad moved by this many points. Down is positive.
+    Wheel { by: f32 }
     /// Enter, or Cmd+Enter for the second action.
     Choose { alternative: bool }
     /// Escape.
@@ -28,9 +30,24 @@ pub enum Todo { Choose { alternative: bool }, Hide, Toggle }
 
 pub struct App {
     pub launcher: teleskop.Launcher
+    /// Where the highlight and the list are on their way to where `launcher` wants them.
+    pub motion: teleskop.Motion = teleskop.Motion {}
     pub todo: Vec<Todo> = []
     /// Set when the window opens. It may open under the mouse, which must not select a row.
     pub mouse_is_resting: bool = false
+    /// Points scrolled that don't make up a whole row yet.
+    priv wheel: f32 = 0.0
+}
+
+/// Goes straight to the new rows. Gliding is for moving between rows that stay the same.
+pub fn App.jump(mut a: App) { a.motion.jump(a.launcher) }
+
+priv fn App.scroll(mut a: App, by: f32) {
+    let row = teleskop.ROW_HEIGHT.to_f32()
+    a.wheel += by
+    let rows = (a.wheel / row).to_i64()
+    a.wheel -= rows.to_f32() * row
+    a.launcher.scroll(rows)
 }
 
 impl ui.App<Msg> for App {
@@ -38,7 +55,10 @@ impl ui.App<Msg> for App {
 
     fn on(mut a: App, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
-            .Typed(text) => a.launcher.set_text(text)
+            .Typed(text) => {
+                a.launcher.set_text(text)
+                a.jump()
+            }
             .Move(by) => a.launcher.move_selection(by)
             .Point(row) => if a.mouse_is_resting { a.mouse_is_resting = false } else { a.launcher.select(row) }
             .Pick { row, alternative } => {
@@ -47,8 +67,9 @@ impl ui.App<Msg> for App {
                 // The click took the keyboard away from the search field.
                 cmds.focus(field_id())
             }
+            .Wheel(by) => a.scroll(by)
             .Choose(alternative) => a.todo.push(.Choose(alternative))
-            .Back => if !a.launcher.back() { a.todo.push(.Hide) }
+            .Back => if a.launcher.back() { a.jump() } else { a.todo.push(.Hide) }
             .Toggle => a.todo.push(.Toggle)
         }
     }

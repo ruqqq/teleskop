@@ -32,3 +32,20 @@ test "macOS bundles are found one folder down" {
         assert names == ["Safari", "Terminal", "Finder"]
     }
 }
+
+test "macOS bundles that Finder hides are left out" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Applications/.Helper.app/Contents")?
+        std.sys.Fs.make_dir_all("/Applications/Safari.app/Contents")?
+        assert scan_macos("/Users/me").map { a => a.name.clone() } == ["Safari", "Finder"]
+    }
+}
+
+test "Safari is listed once, whether or not /Applications links to it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/System/Cryptexes/App/System/Applications/Safari.app")?
+        assert scan_macos("/Users/me").map { a => a.name.clone() } == ["Safari", "Finder"]
+        std.sys.Fs.make_dir_all("/Applications/Safari.app")?
+        assert scan_macos("/Users/me").map { a => a.name.clone() } == ["Safari", "Finder"]
+    }
+}

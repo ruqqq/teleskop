@@ -122,3 +122,41 @@ test "shortcut keys have codes" {
     assert key_code("å") is .None
     assert modifiers(teleskop.Hotkey { alt: true, key: "space" }) == ui.Mods { opt: true }
 }
+
+test "the wheel scrolls by whole rows and keeps the rest for later" {
+    provide { std.sys.MemFs } {
+        for i in 0..20 { let _ = (try std.sys.Fs.make_dir_all("/Applications/App $i.app")).ok() }
+        let a = new_app()
+        let scene = open(mut a)
+        let second_row = (teleskop.SEARCH_HEIGHT + teleskop.LIST_PADDING + teleskop.ROW_HEIGHT * 1.5).to_f32()
+        for _ in 0..3 {
+            scene.input(mut a, .Wheel { x: 200.0, y: second_row, dy: (teleskop.ROW_HEIGHT / 2.0).to_f32(), precise: true })
+            draw_frame(a, mut scene)
+        }
+        assert a.launcher.first == 1
+        // One notch of a mouse wheel.
+        scene.input(mut a, .Wheel { x: 200.0, y: second_row, dy: 3.0 })
+        assert a.launcher.first == 2
+    }
+}
+
+test "new results appear in place, and moving between them glides" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        press(mut a, mut scene, .Down)
+        assert a.motion.is_moving(a.launcher)
+        press(mut a, mut scene, .Char('n'))
+        assert !a.motion.is_moving(a.launcher)
+    }
+}
+
+test "apps show their own icon, other rows a tile" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        a.launcher.set_text("safari")
+        assert app_path(a.launcher.items[0]) == .Some("/Applications/Safari.app")
+        a.launcher.set_text("6*7")
+        assert app_path(a.launcher.items[0]) is .None
+    }
+}

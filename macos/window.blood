@@ -7,6 +7,9 @@ namespace teleskop_macos
 priv const WAIT_VISIBLE_MS: u64 = 16
 priv const WAIT_HIDDEN_MS: u64 = 1000
 
+/// The longest time one step of a glide may stand for: one frame at 60 per second.
+priv const LONGEST_STEP_NS: u64 = 16_000_000
+
 /// How long "Copied" is shown before the window hides.
 priv const NOTICE_NS: u64 = 450_000_000
 
@@ -21,7 +24,11 @@ priv struct Session {
     /// The window's number, for calls to `ui.WindowHost`.
     host: u64
     visible: bool = false
+    /// Whether the panel has had the keyboard since it opened. See `lost_keyboard`.
+    had_keyboard: bool = false
     refresh: teleskop.RefreshState
+    animations: bool
+    last_frame: u64 = 0
     /// When to hide by itself, after saying "Copied".
     hide_at: Option<u64> = .None
     /// Said the next time the window opens.
@@ -43,11 +50,15 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
     defer window.close()
     let host = window.host_handle()
     let _ = ui.WindowHost.set_dock_icon_visible(host, 0)
+    // Without this the window is a square behind its rounded border. It uses no glass, only the radius.
+    let _ = window.set_glass(ui.GlassKnobs { corner_radius: teleskop.RADIUS.to_f32(), ..ui.GlassKnobs.off() })
 
     let scene = ui.Scene.new<Msg>(w, h)
-    if !env.config.animations { scene.prefer(.Instant) }
     let app = App { launcher: teleskop.Launcher.new(teleskop.Plugins.start(env), teleskop.History.load(env)) }
-    let s = Session { host, refresh: teleskop.RefreshState.new() }
+    let s = Session { host, refresh: teleskop.RefreshState.new(), animations: env.config.animations }
+    // `ui` learns which keys mean what by drawing, so without this the first press of the
+    // shortcut would do nothing.
+    present(app, mut scene, mut window)
     s.claim_shortcut(mut window, env)
 
     let refresher = teleskop.Refresher.open()
@@ -60,18 +71,25 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
         while s.running {
             let wait = if s.visible { WAIT_VISIBLE_MS } else { WAIT_HIDDEN_MS }
             if !window.poll_inputs(wait, mut events, mut scene, mut app, ui.OutlineText {}) { break }
-            for todo in app.take_todo() { s.perform(todo, mut app, mut scene, refresher) }
+            for todo in app.take_todo() { s.perform(todo, mut app, mut scene, mut window, refresher) }
             if !s.visible { continue }
             s.each_turn(mut app, mut scene, refresher)
-            let frame = scene.step_host(app, mut window)
-            if frame is .Idle && !scene.wants_frame() { continue }
-            let _ = window.present(mut scene, frame, scene.wants_frame())
+            present(app, mut scene, mut window)
         }
         refresher.stop()
         std.tasks.Task.join_ok(move worker)
     }
     refresher.close()
     true
+}
+
+/// Draws, if anything changed since the last time.
+priv fn present(app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window) needs { ui.WindowHost } {
+    let frame = scene.step_host(app, mut window)
+    // While this is true, macOS wakes the loop for every refresh of the screen.
+    let more = scene.wants_frame() || app.motion.is_moving(app.launcher)
+    if frame is .Idle && !more { return }
+    let _ = window.present(mut scene, frame, more)
 }
 
 fn App.take_todo(mut a: App) -> Vec<Todo> { std.mem.replace(mut a.todo, []) }
@@ -99,8 +117,7 @@ priv fn Session.each_turn(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>
         if std.sys.Clock.now() >= at { s.hide() }
         return
     }
-    // A click elsewhere, or switching to another program.
-    if ui.WindowHost.panel_has_key_focus(s.host) == 0 {
+    if s.lost_keyboard() {
         s.hide()
         return
     }
@@ -108,34 +125,63 @@ priv fn Session.each_turn(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>
         app.launcher.set_plugins(plugins)
         scene.invalidate()
     }
+    s.move_on(mut app, mut scene)
 }
 
-priv fn Session.perform(mut s: Session, todo: Todo, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher)
+/// The next step of a glide, if there is one.
+priv fn Session.move_on(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if app.motion.is_moving(app.launcher) {
+        // After a rest the last frame is long ago. Count one frame, so that the start is smooth.
+        let elapsed = std.num.min(now - s.last_frame, LONGEST_STEP_NS)
+        if s.animations { let _ = app.motion.step(app.launcher, elapsed) } else { app.jump() }
+        scene.invalidate()
+    }
+    s.last_frame = now
+}
+
+/// True after a click elsewhere, or after switching to another program. macOS takes a moment to
+/// hand over the keyboard, so not having it yet right after opening doesn't count.
+priv fn Session.lost_keyboard(mut s: Session) -> bool needs { ui.WindowHost } {
+    let has_it = ui.WindowHost.panel_has_key_focus(s.host) == 1
+    if has_it { s.had_keyboard = true }
+    s.had_keyboard && !has_it
+}
+
+priv fn Session.perform(mut s: Session, todo: Todo, mut app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window, r: teleskop.Refresher)
 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     match todo {
         .Hide => s.hide()
-        .Toggle => if s.visible { s.hide() } else { s.show(mut app, mut scene, r) }
+        .Toggle => if s.visible { s.hide() } else { s.show(mut app, mut scene, mut window, r) }
         .Choose(alternative) => {
             // Already chosen, and about to hide.
             if s.hide_at is .Some(_) { return }
-            if app.launcher.choose(alternative) is .Do(action) { s.act(action, mut app, r) }
+            match app.launcher.choose(alternative) {
+                // Either there was nothing to choose, or the rows are now a question.
+                .Stay => app.jump()
+                .Do(action) => s.act(action, mut app, r)
+            }
             scene.invalidate()
         }
     }
 }
 
-priv fn Session.show(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher) needs { ui.WindowHost, std.sys.Clock } {
+priv fn Session.show(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window, r: teleskop.Refresher) needs { ui.WindowHost, std.sys.Clock } {
     if r.take(mut s.refresh) is .Some(plugins) { app.launcher.set_plugins(plugins) }
     r.request_if_stale(mut s.refresh)
     app.launcher.set_text("")
     app.launcher.notice = s.news.clone()
     s.news = ""
     app.mouse_is_resting = true
+    app.jump()
     scene.invalidate()
     scene.input(mut app, .Focus(field_id()))
     s.place()
+    // Before showing it, or the last search would be seen for a moment.
+    present(app, mut scene, mut window)
     let _ = ui.WindowHost.set_visible(s.host, 1)
     s.visible = true
+    s.had_keyboard = false
 }
 
 /// Puts the window on the screen that has the mouse. macOS measures from the bottom left.

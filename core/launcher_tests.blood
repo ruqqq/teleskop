@@ -68,6 +68,19 @@ test "the selection goes round, and the list scrolls to follow it" {
     }
 }
 
+test "scrolling takes the selection along and stops at the ends" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.move_selection(3)
+        l.scroll(1)
+        assert l.first == 1 && l.selected == 4
+        l.scroll(5)
+        assert l.first == 2 && l.selected == 5
+        l.scroll(-9)
+        assert l.first == 0 && l.selected == 3
+    }
+}
+
 test "restarting asks first, and Enter twice cancels" {
     provide { std.sys.MemFs } {
         let l = launcher()

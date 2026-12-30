@@ -5,7 +5,7 @@ namespace teleskop_macos
 /// The hotkey's number. There is only one.
 pub const TOGGLE_HOTKEY: u32 = 1
 
-pub fn field_id() -> ui.Id { ui.key("panel").child("search").child("text") }
+pub fn field_id() -> ui.Id { ui.key("panel").child("front").child("search").child("text") }
 
 fn draw(a: App, mut v: ui.View<Msg>) {
     let l = a.launcher
@@ -13,12 +13,17 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         bg: .Some(color(teleskop.PANEL)), border: .Some(color(teleskop.EDGE)), border_w: 1.0
         radius: teleskop.RADIUS.to_f32(), clip_children: true
     })
-    v.col("panel", ui.Box { h: .Fill, style: panel }) { mut v =>
-        draw_search(l, mut v)
-        draw_line("line", mut v)
-        draw_list(l, mut v)
-        draw_line("footer-line", mut v)
-        draw_footer(l, mut v)
+    // The list lies behind the search field and the footer, so rows that scroll away slide under
+    // them.
+    v.stack("panel", ui.Box { h: .Fill, style: panel }) { mut v =>
+        draw_list(l, a.motion, mut v)
+        v.col("front", ui.Box { h: .Fill }) { mut v =>
+            draw_search(l, mut v)
+            draw_line("line", mut v)
+            v.space()
+            draw_line("footer-line", mut v)
+            draw_footer(l, mut v)
+        }
     }
     let none = ui.Mods {}
     v.key(.Enter, none, .Choose(false))
@@ -28,7 +33,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_search(l: teleskop.Launcher, mut v: ui.View<Msg>) {
-    let space = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0) })
+    let space = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0), bg: .Some(color(teleskop.PANEL)) })
     let words = v.style(ui.Style {
         font: ui.Font.sized(20.0, ui.FACE_REGULAR), color: .Some(color(teleskop.TEXT))
         caret_ink: .Some(color(teleskop.ACCENT)), bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear())
@@ -56,45 +61,100 @@ priv fn draw_line(key: str, mut v: ui.View<Msg>) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: line })
 }
 
-priv fn draw_list(l: teleskop.Launcher, mut v: ui.View<Msg>) {
-    let space = v.style(ui.Style { pad: ui.Insets.all(teleskop.LIST_PADDING.to_f32()), clip_children: true })
-    // The stack puts the highlight behind the rows, so that it can glide from one to another.
-    v.stack("list", ui.Box { h: .Fixed(teleskop.list_height().to_f32() - 2.0), style: space }) { mut v =>
+priv fn draw_list(l: teleskop.Launcher, m: teleskop.Motion, mut v: ui.View<Msg>) {
+    let space = v.style(ui.Style { pad: ui.Insets.xy(teleskop.LIST_PADDING.to_f32(), 0.0) })
+    v.stack("list", ui.Box { h: .Fill, style: space }) { mut v =>
         if l.items.is_empty() {
             let quiet = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(color(teleskop.MUTED)) })
-            v.text_box("nothing", "Nothing found", .Fill, .Fixed(teleskop.ROW_HEIGHT.to_f32()), quiet)
+            v.col("empty", ui.Box {}) { mut v =>
+                v.spacer("above", .Fill, .Fixed(row_top(0.0)))
+                v.text_box("nothing", "Nothing found", .Fill, .Fixed(teleskop.ROW_HEIGHT.to_f32()), quiet)
+            }
             return
         }
-        draw_highlight(l.selected - l.first, mut v)
+        draw_highlight(m.selected - m.first, mut v)
+        // One more than fits, because while scrolling there is part of a row at each end.
+        let top = m.first.to_u64()
+        let end = std.num.min(top + teleskop.VISIBLE_ROWS + 1, l.items.len())
         v.col("rows", ui.Box {}) { mut v =>
-            for row in l.first..l.end() { draw_row(l.items[row], row, mut v) }
+            v.spacer("above", .Fill, .Fixed(row_top(top.to_f64() - m.first)))
+            for row in top..end { draw_row(l.items[row], row, mut v) }
+        }
+        if l.items.len() > teleskop.VISIBLE_ROWS { draw_scrollbar(l, m, mut v) }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        match e.kind {
+            .Wheel { dy, precise, .. } => .Send(.Wheel(if precise { dy } else { one_row(dy) }))
+            _ => .Pass
         }
     }
 }
 
+/// How far row `at` is from the top of the panel. While scrolling, `at` is a fraction.
+priv fn row_top(at: f64) -> f32 { (teleskop.SEARCH_HEIGHT + teleskop.LIST_PADDING + at * teleskop.ROW_HEIGHT).to_f32() }
+
+/// A mouse wheel turns in notches. Each one is a row, however far macOS says it went.
+priv fn one_row(dy: f32) -> f32 {
+    let row = teleskop.ROW_HEIGHT.to_f32()
+    if dy > 0.0 { row } else if dy < 0.0 { -row } else { 0.0 }
+}
+
 /// `at` counts from the first row on screen.
-priv fn draw_highlight(at: u64, mut v: ui.View<Msg>) {
-    let look = v.style(ui.Style { bg: .Some(color(teleskop.SELECTED)), radius: 9.0, animate: true })
+priv fn draw_highlight(at: f64, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { bg: .Some(color(teleskop.SELECTED)), radius: 9.0 })
     v.col("behind", ui.Box {}) { mut v =>
-        v.spacer("above", .Fill, .Fixed(at.to_f32() * teleskop.ROW_HEIGHT.to_f32()))
-        // `animate` makes it glide whenever the space above it changes.
+        v.spacer("above", .Fill, .Fixed(row_top(at)))
         v.rect("highlight", ui.Box { h: .Fixed(teleskop.ROW_HEIGHT.to_f32()), style: look })
     }
 }
 
+/// A thin bar that shows how far down a long list you are.
+priv fn draw_scrollbar(l: teleskop.Launcher, m: teleskop.Motion, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { bg: .Some(color(teleskop.EDGE)), radius: 1.5 })
+    let track = teleskop.VISIBLE_ROWS.to_f64() * teleskop.ROW_HEIGHT
+    let all = l.items.len().to_f64()
+    v.col("scrollbar", ui.Box { align: .End }) { mut v =>
+        v.spacer("above", .Fill, .Fixed(row_top(0.0) + (track * m.first / all).to_f32()))
+        v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed((track * teleskop.VISIBLE_ROWS.to_f64() / all).to_f32()), style: look })
+    }
+}
+
+/// Space between the parts of a row.
+priv const GAP: f32 = 10.0
+priv const TILE: f32 = 28.0
+/// An app's icon has an empty edge of its own, so at this size it looks as big as a tile.
+priv const ICON: f32 = 34.0
+
 priv fn draw_row(item: teleskop.Item, row: u64, mut v: ui.View<Msg>) {
-    let space = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), clip_children: true })
-    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR), color: .Some(color(teleskop.TEXT)) })
-    let about = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(color(teleskop.MUTED)) })
-    let label = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(color(teleskop.MUTED)) })
-    v.row_ix(row, ui.Box { h: .Fixed(teleskop.ROW_HEIGHT.to_f32()), gap: 10.0, align: .Center, style: space }) { mut v =>
-        draw_tile(item, mut v)
-        let name = teleskop.cut_middle(item.title, LONGEST_LINE)
+    let title_font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    let about_font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let label_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let space = v.style(ui.Style { pad: ui.Insets { left: 6.0, right: 12.0 }, clip_children: true })
+    let title = v.style(ui.Style { font: title_font, color: .Some(color(teleskop.TEXT)) })
+    let about = v.style(ui.Style { font: about_font, color: .Some(color(teleskop.MUTED)) })
+    let label = v.style(ui.Style { font: label_font, color: .Some(color(teleskop.MUTED)) })
+
+    let kind = item.kind.label()
+    // What the icon, the label and the four gaps leave for the title and what follows it.
+    let row_width = (teleskop.WIDTH - teleskop.LIST_PADDING * 2.0).to_f32() - 18.0
+    let left = row_width - ICON - v.measure_text(kind, label_font) - GAP * 4.0
+    let name = fit(item.title, title_font, left, mut v)
+    left -= v.measure_text(name, title_font)
+
+    v.row_ix(row, ui.Box { h: .Fixed(teleskop.ROW_HEIGHT.to_f32()), gap: GAP, align: .Center, style: space }) { mut v =>
+        v.row("picture", ui.Box { w: .Fixed(ICON), h: .Fixed(ICON), align: .Center, justify: .Center }) { mut v =>
+            if app_path(item) is .Some(path) {
+                // macOS loads it in the background and `ui` keeps it, so this doesn't hold up typing.
+                v.icon("icon", path, ui.Size { w: ICON, h: ICON }, ui.IconSpec { kind: .File, tint: .Native {} })
+            } else {
+                draw_tile(item, mut v)
+            }
+        }
         v.text("title", name, title)
-        let left = LONGEST_LINE - std.num.min(name.len(), LONGEST_LINE)
-        if left > 8 { v.text("about", teleskop.cut_middle(item.subtitle, left), about) }
+        // Less than this shows only "…".
+        if left > 40.0 { v.text("about", fit(item.subtitle, about_font, left, mut v), about) }
         v.space()
-        v.text("kind", item.kind.label(), label)
+        v.text("kind", kind, label)
     }
     v.on_input_masked(ui.InputMask.of(.Move).with(.Down)) { move e =>
         match e.kind {
@@ -105,21 +165,35 @@ priv fn draw_row(item: teleskop.Item, row: u64, mut v: ui.View<Msg>) {
     }
 }
 
-/// How many letters fit in a row next to its tile and label. `ui` can't shorten text by itself.
-priv const LONGEST_LINE: u64 = 72
+/// Takes out the middle of a text that is too wide. `ui` would wrap it instead.
+priv fn fit(text: str, font: ui.Font, width: f32, mut v: ui.View<Msg>) -> str {
+    let full = v.measure_text(text, font)
+    if full <= width { return text.clone() }
+    // Letters differ in width, so leave a little room for what remains to be wider than average.
+    let part = width / full * 0.94
+    teleskop.cut_middle(text, (text.len().to_f32() * part).to_u64())
+}
+
+/// Where to get the real icon from. Other rows show a coloured tile.
+priv fn app_path(item: teleskop.Item) -> Option<str> {
+    match item.action {
+        .Launch(path) => .Some(path.clone())
+        _ => .None
+    }
+}
 
 priv fn draw_tile(item: teleskop.Item, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { bg: .Some(color(item.kind.color())), radius: 7.0 })
     let badge = item.badge()
     let size: f32 = match badge.len() { 1 | 2 => 14.0, 3 => 10.5, _ => 8.5 }
     let letters = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_BOLD), color: .Some(color(teleskop.TEXT)) })
-    v.row("tile", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v =>
+    v.row("tile", ui.Box { w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center, style: look }) { mut v =>
         v.text("badge", badge, letters)
     }
 }
 
 priv fn draw_footer(l: teleskop.Launcher, mut v: ui.View<Msg>) {
-    let space = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0) })
+    let space = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0), bg: .Some(color(teleskop.PANEL)) })
     let ink = if l.notice.is_empty() { teleskop.MUTED } else { teleskop.ACCENT }
     let words = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(color(ink)) })
     v.row("footer", ui.Box { h: .Fixed(teleskop.FOOTER_HEIGHT.to_f32()), gap: 8.0, align: .Center, style: space }) { mut v =>

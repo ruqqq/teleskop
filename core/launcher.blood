@@ -83,6 +83,16 @@ pub fn Launcher.select(mut l: Launcher, row: u64) {
     if row >= l.first + VISIBLE_ROWS { l.first = row + 1 - VISIBLE_ROWS }
 }
 
+/// Scrolls the list by `by` rows and stops at the ends. The selection moves along, so the row
+/// under the mouse stays the selected one.
+pub fn Launcher.scroll(mut l: Launcher, by: i64) {
+    if l.items.len() <= VISIBLE_ROWS { return }
+    let lowest = (l.items.len() - VISIBLE_ROWS).to_i64()
+    let first = std.num.clamp(l.first.to_i64() + by, 0, lowest).to_u64()
+    l.selected = l.selected + first - l.first
+    l.first = first
+}
+
 /// One past the last row on screen.
 pub fn Launcher.end(l: Launcher) -> u64 { std.num.min(l.first + VISIBLE_ROWS, l.items.len()) }
 

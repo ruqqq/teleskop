@@ -6,7 +6,7 @@ It finds apps, files and folders, does sums, runs a few system commands (lock, s
 
 | | Linux (X11) | macOS |
 |---|---|---|
-| State | Working and tested | Type-checked and tested without a screen. **Never yet run on a Mac**: see [docs/MAC_HANDOFF.md](docs/MAC_HANDOFF.md) |
+| State | Working and tested | Working on macOS 27. Still to try there: refusing access to a folder, lock and sleep. See [docs/MAC_HANDOFF.md](docs/MAC_HANDOFF.md) |
 
 ## Install
 
@@ -39,7 +39,21 @@ GNOME uses Alt+Space for its window menu. Teleskop then uses **Ctrl+Alt+Space** 
 gsettings set org.gnome.desktop.wm.keybindings activate-window-menu "[]"
 ```
 
+On a Mac, two programs can hold the same shortcut and macOS doesn't tell either of them, so Teleskop can't warn you. ChatGPT, for example, also uses Option+Space. If something else opens, change the shortcut there, or set another one for Teleskop in `config.toml` and restart it:
+
+```toml
+hotkey = "cmd+space"
+```
+
+For Cmd+Space, first turn it off in Spotlight (System Settings, Keyboard, Keyboard Shortcuts) and in Raycast if you have it.
+
 On Wayland, programs can't claim a shortcut for themselves. Add one for the command `teleskop toggle` in the desktop's keyboard settings. The window itself needs XWayland, and Wayland is untested.
+
+### Folder access on a Mac
+
+The first time Teleskop looks for files, macOS asks whether it may read Desktop, Documents, Downloads and so on. The search for new files waits until you answer; apps, sums and commands work meanwhile. If you refuse, files in that folder are left out and nothing else changes. To change your mind, use System Settings, Privacy & Security, Files and Folders.
+
+macOS may ask again after you build and install a new version, because each build counts as a different program.
 
 ## Where things are
 
@@ -130,17 +144,17 @@ bin/teleskop preview firefox window.png
 
 ## Speed
 
-Measured on Linux, 12 cores, with 462,000 files listed, on a virtual screen:
+Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. The Mac was measured on its real screen at 60 frames per second.
 
-| | |
-|---|---|
-| Shortcut to window on screen | 4 to 8 ms |
-| Key press to new results on screen | 4 to 18 ms |
-| Looking through the whole disk, in the background | about 1 s |
-| Processor use while hidden | none |
+| | Linux | macOS |
+|---|---|---|
+| Shortcut to window on screen | 4 to 8 ms | about 33 ms, of which Teleskop takes 6 to 10 |
+| Key press to new results drawn | 4 to 18 ms | 3 to 15 ms |
+| Looking through the whole disk, in the background | about 1 s | about 2 s of processor time, more the first time |
+| Processor use while hidden | none | under 0.1% |
 
 ## Known limits
 
-- Rows show coloured tiles with letters, not the apps' real icons.
+- On Linux, apps show a coloured tile with a letter instead of their real icon. Files and folders do so on both systems.
 - On Linux, text you copied from Teleskop is gone when Teleskop quits, unless a clipboard manager runs.
 - Files that appear while Teleskop runs are found the next time you open it after a minute, or at once with "Refresh Teleskop".
