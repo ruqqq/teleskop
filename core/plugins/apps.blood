@@ -29,7 +29,7 @@ pub fn Apps.scan(env: teleskop.Environment) -> Apps needs { std.sys.Fs } {
 impl teleskop.Plugin for Apps {
     fn search(p: Apps, mut s: teleskop.Search) {
         for app in p.apps {
-            let score = s.score(app.name) ?? (keyword_score(app, s.text) ?? continue)
+            let score = s.score(app.name) ?? (keyword_score(app, s) ?? continue)
             s.add(teleskop.Item {
                 title: app.name.clone()
                 kind: .App
@@ -45,9 +45,10 @@ impl teleskop.Plugin for Apps {
 
 /// Counts for less than a match on the name the user can see. Keywords must start with the text:
 /// letters spread out across them would match by accident.
-priv fn keyword_score(app: App, text: str) -> Option<i64> {
-    if text.len() < 3 { return .None }
-    let wanted = std.text.ascii_lower_str(text)
+priv fn keyword_score(app: App, s: teleskop.Search) -> Option<i64> {
+    // With signs such as `!` in it, the text is about the name.
+    if s.text.len() < 3 || s.text != s.plain { return .None }
+    let wanted = std.text.ascii_lower_str(s.text)
     for word in app.keywords.split(";") {
         if std.text.ascii_lower_str(word).starts_with(wanted) { return .Some(20) }
     }

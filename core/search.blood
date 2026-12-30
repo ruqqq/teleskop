@@ -7,19 +7,24 @@ pub const MAX_RESULTS: u64 = 50
 pub struct Search {
     /// What the user typed, without spaces around it.
     pub text: str
+    /// The same without the signs of `query.blood`, such as `!` and `^`.
+    pub plain: str
+    pub query: Query
     pub items: Vec<Item> = []
     priv matcher: fuzzy.Matcher
 }
 
 pub fn Search.new(text: str) -> Search {
-    Search { text: text.trim(), matcher: fuzzy.Matcher.new(.Insensitive) }
+    let query = Query.new(text)
+    Search { text: text.trim(), plain: query.plain(), query, matcher: fuzzy.Matcher.new(.Smart) }
 }
 
 /// How well `candidate` matches the text, or `.None` if it doesn't. Letters may be spread out
-/// ("ffx" finds "Firefox"), but starts of words and runs of letters score higher.
+/// ("ffx" finds "Firefox"), but starts of words and runs of letters score higher. See
+/// `query.blood` for what else can be typed.
 pub fn Search.score(mut s: Search, candidate: str) -> Option<i64> {
-    let best = s.matcher.score_only(s.text, candidate) ?? return .None
-    .Some(best + closeness(s.text, candidate))
+    let points = s.query.score(mut s.matcher, candidate) ?? return .None
+    .Some(points + closeness(s.plain, candidate))
 }
 
 pub fn Search.add(mut s: Search, move item: Item) { s.items.push(move item) }

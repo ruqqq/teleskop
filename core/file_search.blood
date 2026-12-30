@@ -1,0 +1,249 @@
+/// Searches the file index by the rules in `query.blood`.
+///
+/// Words are looked for in the whole path below the configured folder, as fzf does: "tele core"
+/// finds `teleskop/core`. Two things differ, because this is a launcher and not a list to browse:
+/// `^` means the start of the name, and a row must add something to what its folder already
+/// matched. So "teleskop" finds the folder and not all that is in it; "teleskop/" does list that.
+namespace teleskop
+
+/// Points lost for each folder a row is inside, so `~/Documents` beats one buried in a project.
+priv const DEPTH_COST: i64 = 4
+
+/// Deeper than this makes no further difference.
+priv const MAX_DEPTH: u8 = 10
+
+/// Points lost for each letter of a word that is not in the name itself but in a folder above,
+/// because the name is what people look for.
+priv const FOLDER_COST: i64 = 8
+
+/// More than anyone types, and few enough to keep a search quick.
+priv const MAX_WORDS: u64 = 8
+priv const MAX_WORD_LENGTH: u64 = 200
+
+@derive(Copy)
+pub struct FileHit { pub row: u64, pub score: i64 }
+
+/// The best `limit` rows for `text`, best first.
+pub fn FileIndex.search(ix: FileIndex, text: str, limit: u64) -> Vec<FileHit> {
+    let q = Query.new(text)
+    let wanted = q.words.filter { w => !w.negate }
+    if wanted.is_empty() || q.words.len() > MAX_WORDS || q.words.any({ w => w.text.len() > MAX_WORD_LENGTH }) { return [] }
+
+    let m = fuzzy.Matcher.new(.Smart)
+    let best = TopHits.new(limit)
+    let count = q.words.len()
+    let folder = Folder {
+        row: NO_PARENT
+        path: std.bytes.Bytes.new()
+        points: Vec.filled(count, UNKNOWN)
+        in_name: Vec.filled(count, NOWHERE)
+        runs_on: Vec.filled(count, false)
+        used: Vec.filled(count, 0)
+    }
+    // For each row and plain word: how many of the word's letters the path has used up, in order.
+    // Folders come first, so a row continues where its folder stopped and only its own name has
+    // to be read. This is what makes searching half a million paths quick.
+    let used: Vec<u8> = Vec.filled(ix.len() * count, 0)
+    let depths: Vec<u8> = Vec.filled(ix.len(), 0)
+    for row in 0..ix.len() {
+        let parent = ix.parents[row]
+        // The configured folders match nothing: their name is a whole path.
+        if parent == NO_PARENT { continue }
+        let above = parent.to_u64()
+        if parent != folder.row { folder.enter(parent, q, used) }
+        if ix.folders[row] {
+            depths[row] = std.num.min(depths[above], MAX_DEPTH - 1) + 1
+            for i in 0..count {
+                used[row * count + i] = use_letters(q.words[i], used[above * count + i], ix.masks[row], ix.name(row), ix.parents[above] != NO_PARENT)
+            }
+        }
+        // Most rows end here, after one look at their letters.
+        if (folder.must_have & ix.masks[row]) != folder.must_have { continue }
+
+        let points = folder.score(ix, row, q, mut m) ?? continue
+        let depth = std.num.min(depths[above], MAX_DEPTH - 1) + 1
+        best.offer(FileHit { row, score: points - depth.to_i64() * DEPTH_COST })
+    }
+    best.hits
+}
+
+priv fn Word.is_about_name(w: Word) -> bool { w.kind is .Prefix | .Suffix | .Whole }
+
+/// How many letters of `w` are used up after also reading `name`, if it was `n` before.
+priv fn use_letters(w: Word, n: u8, name_letters: u64, name: [u8], in_folder: bool) -> u8 {
+    let word = std.bytes.of_str(w.text)
+    let at = n.to_u64()
+    if !w.is_plain || at == word.len() { return n }
+    if in_folder && word[at] == '/' { at += 1 }
+    // Most names lack the very next letter.
+    if at == word.len() || (name_letters & letters(word[at..at + 1])) == 0 { return at.to_u8() }
+    let fold = w.fold is .Fold
+    for b in name {
+        let c = if fold { std.text.ascii_lower(b) } else { b }
+        if c == word[at] {
+            at += 1
+            if at == word.len() { break }
+        }
+    }
+    at.to_u8()
+}
+
+/// The folder whose rows are being looked at. They come one after the other, so what is worked
+/// out about the folder serves all of them.
+priv struct Folder {
+    row: u32
+    /// Its path below the configured folder, with a slash at the end. Empty until it is needed.
+    path: std.bytes.Bytes
+    /// For each word, its points in `path`, or `UNKNOWN` or `NOWHERE`.
+    points: Vec<i64>
+    /// The same for the name of the row that is being scored.
+    in_name: Vec<i64>
+    /// For each word, whether it may start in the folder and end in that name.
+    runs_on: Vec<bool>
+    /// How many letters of each plain word the path has used up.
+    used: Vec<u8>
+    /// Letters without which a name in this folder can't meet all conditions.
+    must_have: u64 = 0
+}
+
+priv const UNKNOWN: i64 = -2_000_000
+priv const NOWHERE: i64 = -1_000_000
+
+priv fn Folder.enter(mut f: Folder, row: u32, q: Query, used: Vec<u8>) {
+    let count = q.words.len()
+    f.row = row
+    f.path.truncate(0)
+    f.must_have = 0
+    for i in 0..count {
+        let w = q.words[i]
+        f.points[i] = UNKNOWN
+        f.used[i] = used[row.to_u64() * count + i]
+        // With `|` there is another way to meet the condition.
+        if q.conditions < count || w.negate { continue }
+        if w.is_about_name() {
+            f.must_have |= w.letters
+        } else if w.is_plain {
+            f.must_have |= w.letters_from[f.used[i].to_u64()]
+        }
+        // The only word, and it can't run on from here: the name must have all of it.
+        if count == 1 && !f.leaves_open(q, i) { f.must_have |= w.letters }
+    }
+}
+
+priv fn Folder.read_path(mut f: Folder, ix: FileIndex) {
+    if f.path.is_empty() { push_folder(mut f.path, ix, f.row) }
+}
+
+/// Leaves out the configured folder.
+priv fn push_folder(mut out: std.bytes.Bytes, ix: FileIndex, row: u32) {
+    let above = ix.parents[row.to_u64()]
+    if above == NO_PARENT { return }
+    push_folder(mut out, ix, above)
+    out.push_bytes(ix.name(row.to_u64()))
+    out.push_byte('/')
+}
+
+/// Points for a row of this folder, or `.None` if it doesn't meet all conditions.
+priv fn Folder.score(mut f: Folder, ix: FileIndex, row: u64, q: Query, mut m: fuzzy.Matcher) -> Option<i64> {
+    // Before the path has to be put together: can the name add anything?
+    let may_add = false
+    for i in 0..q.words.len() {
+        let w = q.words[i]
+        if w.negate { continue }
+        f.in_name[i] = w.find_in_name(mut m, ix, row) ?? NOWHERE
+        f.runs_on[i] = f.in_name[i] == NOWHERE && f.may_run_on(q, i, ix, row)
+        if f.in_name[i] != NOWHERE || f.runs_on[i] { may_add = true }
+    }
+    if !may_add { return .None }
+
+    let total: i64 = 0
+    let adds_something = false
+    for condition in 0..q.conditions {
+        let best: Option<i64> = .None
+        for i in 0..q.words.len() {
+            let w = q.words[i]
+            if w.condition != condition { continue }
+            let points: i64 = 0
+            if w.negate {
+                if f.has_unwanted(ix, row, w, mut m) { continue }
+            } else if f.in_name[i] != NOWHERE {
+                points = f.in_name[i]
+                adds_something = true
+            } else if w.is_about_name() {
+                continue
+            } else {
+                points = f.points_above(ix, i, w, mut m)
+                if points == NOWHERE {
+                    if !f.runs_on[i] { continue }
+                    points = f.find_across(ix, row, w, mut m) ?? continue
+                }
+                if f.runs_on[i] { adds_something = true }
+                points -= w.text.len().to_i64() * FOLDER_COST
+            }
+            best = .Some(std.num.max(points, best ?? points))
+        }
+        total += best ?? return .None
+    }
+    if adds_something { .Some(total) } else { .None }
+}
+
+/// Whether word `i` isn't finished in this folder, so that it may end in a name. For plain words that
+/// is known; others can only run on from the folder if they have a slash.
+priv fn Folder.leaves_open(f: Folder, q: Query, i: u64) -> bool {
+    let w = q.words[i]
+    if w.is_plain { f.used[i].to_u64() < w.text.len() } else { w.has_slash }
+}
+
+/// Whether word `i` may start in the folder and end in this name, like "telecore" in
+/// `teleskop/core`. Unless the slash is typed, the name has to start with the letter where the word
+/// goes on; letters from the middle of both would be an accident.
+priv fn Folder.may_run_on(f: Folder, q: Query, i: u64, ix: FileIndex, row: u64) -> bool {
+    let w = q.words[i]
+    if w.has_slash || !f.leaves_open(q, i) { return f.leaves_open(q, i) }
+    let name = ix.name(row)
+    if name.is_empty() { return false }
+    let word = std.bytes.of_str(w.text)
+    let first = if w.fold is .Fold { std.text.ascii_lower(name[0]) } else { name[0] }
+    for at in 1..f.used[i].to_u64() + 1 {
+        if word[at] == first && (w.letters_from[at] & ix.masks[row]) == w.letters_from[at] { return true }
+    }
+    false
+}
+
+/// Points for `w`, which is number `i`, in the folder's own path. Worked out once for each folder.
+priv fn Folder.points_above(mut f: Folder, ix: FileIndex, i: u64, w: Word, mut m: fuzzy.Matcher) -> i64 {
+    if f.points[i] == UNKNOWN {
+        f.read_path(ix)
+        f.points[i] = w.find_close(mut m, f.path.view_of()) ?? NOWHERE
+    }
+    f.points[i]
+}
+
+priv fn Folder.find_across(mut f: Folder, ix: FileIndex, row: u64, w: Word, mut m: fuzzy.Matcher) -> Option<i64> {
+    f.read_path(ix)
+    let folder_ends = f.path.len()
+    f.path.push_bytes(ix.name(row))
+    let points = w.find_close(mut m, f.path.view_of())
+    f.path.truncate(folder_ends)
+    points
+}
+
+/// Something unwanted counts in the folders above as well, except for words about the name.
+priv fn Folder.has_unwanted(mut f: Folder, ix: FileIndex, row: u64, w: Word, mut m: fuzzy.Matcher) -> bool {
+    if w.find_in_name(mut m, ix, row) is .Some(_) { return true }
+    !w.is_about_name() && f.find_across(ix, row, w, mut m) is .Some(_)
+}
+
+priv fn Word.find_in_name(w: Word, mut m: fuzzy.Matcher, ix: FileIndex, row: u64) -> Option<i64> {
+    if (w.letters & ix.masks[row]) != w.letters { return .None }
+    w.find_close(mut m, ix.name(row))
+}
+
+/// Among this many paths, a long word can be found by accident with its letters spread out.
+/// Letters side by side score 28 each and scattered ones about 18, so this asks for mostly
+/// side by side. Short words are let through, since people abbreviate.
+priv fn Word.find_close(w: Word, mut m: fuzzy.Matcher, text: [u8]) -> Option<i64> {
+    let points = w.find(mut m, text)?
+    if w.kind is .Fuzzy && w.text.len() >= 4 && points < w.text.len().to_i64() * 23 { return .None }
+    .Some(points)
+}

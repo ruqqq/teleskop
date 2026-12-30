@@ -93,7 +93,7 @@ priv fn FileIndex.push(mut ix: FileIndex, name: str, parent: u32, folder: bool) 
 
 // ---- Reading rows ----
 
-priv fn FileIndex.name(ix: FileIndex, row: u64) -> [u8] from ix {
+fn FileIndex.name(ix: FileIndex, row: u64) -> [u8] from ix {
     let start = if row == 0 { 0u64 } else { ix.ends[row - 1].to_u64() }
     ix.names.view_range(start, ix.ends[row].to_u64())
 }
@@ -111,91 +111,6 @@ pub fn FileIndex.path(ix: FileIndex, row: u64) -> str {
     }
     parts.reverse()
     std.text.join(parts, "/")
-}
-
-// ---- Searching ----
-
-/// Points lost for each folder a row is inside, so `~/Documents` beats one buried in a project.
-priv const DEPTH_COST: i64 = 4
-
-/// Points for each letter of a word that is only in a folder above. Slightly less than the weakest
-/// match in the name itself (see `is_close`), because the name is what people look for.
-priv const FOLDER_POINTS: i64 = 20
-
-/// Deeper than this makes no further difference.
-priv const MAX_DEPTH: u8 = 10
-
-@derive(Copy)
-pub struct FileHit { pub row: u64, pub score: i64 }
-
-/// The best `limit` rows for `text`, best first.
-///
-/// Each word must match the row's own name or a folder it is in, and at least one must match the
-/// name itself: "tele core" finds `teleskop/core`, but not everything inside it.
-pub fn FileIndex.search(ix: FileIndex, text: str, limit: u64) -> Vec<FileHit> {
-    let words = text.split(" ").filter { w => !w.is_empty() }
-    if words.is_empty() || words.len() > 8 { return [] }
-    let word_masks = words.map { w => letters(w) }
-    let all_words: u8 = ((1u32 << words.len().to_u32()) - 1).to_u8()
-
-    let matcher = fuzzy.Matcher.new(.Insensitive)
-    let best = TopHits.new(limit)
-    // For each row, one bit per word matched by its name or by a folder above it. Folders come
-    // first, so a row can always look up its parent's answer.
-    let matched: Vec<u8> = Vec.filled(ix.len(), 0)
-    let depths: Vec<u8> = Vec.filled(ix.len(), 0)
-    for row in 0..ix.len() {
-        let parent = ix.parents[row]
-        let above: u8 = 0
-        if parent != NO_PARENT {
-            above = matched[parent.to_u64()]
-            depths[row] = std.num.min(depths[parent.to_u64()], MAX_DEPTH - 1) + 1
-        }
-        let own: u8 = 0
-        let score: i64 = 0
-        // The configured folders match nothing: their name is a whole path.
-        if parent != NO_PARENT {
-            for i in 0..words.len() {
-                // Most names lack some letter of the word. This check skips them cheaply.
-                if (word_masks[i] & ix.masks[row]) != word_masks[i] { continue }
-                if matcher.score_only(words[i], ix.name(row)) is .Some(points) && is_close(words[i], points) {
-                    own |= (1u32 << i.to_u32()).to_u8()
-                    score += points
-                }
-            }
-        }
-        matched[row] = above | own
-        if own != 0 && matched[row] == all_words {
-            // Words found only in a folder above count too. Otherwise a long name that happens to
-            // have the letters of every word would beat `teleskop/core` for "tele core".
-            for i in 0..words.len() {
-                if (own.to_u32() >> i.to_u32()) & 1 == 0 { score += words[i].len().to_i64() * FOLDER_POINTS }
-            }
-            best.offer(FileHit { row, score: score - depths[row].to_i64() * DEPTH_COST })
-        }
-    }
-    best.hits
-}
-
-/// Among this many names, a long word can be found by accident with its letters spread out.
-/// Letters side by side score 28 each and scattered ones about 18, so this asks for mostly
-/// side by side. Short words are let through, since people abbreviate.
-priv fn is_close(word: str, points: i64) -> bool {
-    word.len() < 4 || points >= word.len().to_i64() * 23
-}
-
-/// One bit for each letter (any case) and digit in `text`; everything else shares one bit.
-pub fn letters(text: [u8]) -> u64 {
-    let mask: u64 = 0
-    for b in text {
-        let bit: u8 = match std.text.ascii_lower(b) {
-            c if c >= 'a' && c <= 'z' => c - 'a'
-            c if c >= '0' && c <= '9' => c - '0' + 26
-            _ => 36
-        }
-        mask |= 1u64 << bit.to_u64()
-    }
-    mask
 }
 
 /// Keeps the `limit` highest scores without sorting everything. Earlier rows, which are nearer

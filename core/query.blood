@@ -1,0 +1,125 @@
+/// Reads what the user typed by the rules of fzf (https://github.com/junegunn/fzf):
+///
+///   tele core          both words, in any order; letters may be spread out
+///   'core              exactly these letters, side by side
+///   ^tele  .pdf$       at the start, at the end
+///   !test              not this
+///   .pdf$ | .docx$     either one
+///
+/// Capitals only matter if the user types one.
+namespace teleskop
+
+pub struct Query {
+    pub words: Vec<Word>
+    /// How many conditions have to be met. Words joined by `|` are one condition together.
+    pub conditions: u64
+}
+
+pub struct Word {
+    pub kind: fuzzy.TermKind
+    /// `!`: the word must not be there.
+    pub negate: bool
+    pub text: str
+    pub fold: fuzzy.CaseFold
+    /// Which condition this word belongs to.
+    pub condition: u64
+    /// See `letters`.
+    pub letters: u64
+    /// The same for what is left of the word after its first `i` bytes. Slashes don't count,
+    /// because no name has one.
+    pub letters_from: Vec<u64>
+    /// A plain word, without signs or accents.
+    pub is_plain: bool
+    pub has_slash: bool
+    priv slot: fuzzy.AnchorSlot
+}
+
+pub fn Query.new(text: str) -> Query {
+    let q = Query { words: [], conditions: 0 }
+    let at: u64 = 0
+    let either = false
+    while fuzzy.next_query_token(text, at) is .Some(token) {
+        at = token.end
+        if text[token.start..token.end] == "|" {
+            either = q.conditions > 0
+            continue
+        }
+        let term = fuzzy.parse_query_token(text, token, .Fuzzy) ?? continue
+        if !either { q.conditions += 1 }
+        either = false
+        let fold = fuzzy.fold_of(.Smart, term.text)
+        q.words.push(Word {
+            kind: term.kind
+            negate: term.negate
+            fold
+            condition: q.conditions - 1
+            letters: letters(term.text)
+            letters_from: letters_from(term.text)
+            is_plain: term.kind is .Fuzzy && !term.negate && std.bytes.is_ascii(term.text)
+            has_slash: term.text.contains("/")
+            slot: fuzzy.AnchorSlot.new(term.text, fold)
+            text: term.text
+        })
+    }
+    q
+}
+
+priv fn letters_from(text: str) -> Vec<u64> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u64> = Vec.filled(bytes.len() + 1, 0)
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        out[i] = out[i + 1] | if bytes[i] == '/' { 0 } else { letters(bytes[i..i + 1]) }
+    }
+    out
+}
+
+/// The wanted words without fzf's signs, to compare with a name.
+pub fn Query.plain(q: Query) -> str {
+    std.text.join(q.words.filter { w => !w.negate }.map { w => w.text.clone() }, " ")
+}
+
+/// How well `line` meets all conditions, or `.None` if it doesn't.
+pub fn Query.score(q: Query, mut m: fuzzy.Matcher, line: str) -> Option<i64> {
+    let total: i64 = 0
+    for condition in 0..q.conditions {
+        let best: Option<i64> = .None
+        for w in q.words {
+            if w.condition != condition { continue }
+            let found = w.find(mut m, line)
+            // Leaving something out says nothing about how good the rest is.
+            if w.negate { found = if found is .None { .Some(0) } else { .None } }
+            if found is .Some(points) { best = .Some(std.num.max(points, best ?? points)) }
+        }
+        total += best ?? return .None
+    }
+    .Some(total)
+}
+
+/// Points for this one word in `line`, whether it is wanted or not.
+pub fn Word.find(w: Word, mut m: fuzzy.Matcher, line: [u8]) -> Option<i64> {
+    let anchor: fuzzy.Anchor = match w.kind {
+        .Fuzzy => return m.score_only_folded(w.text, line, w.fold)
+        .Exact => .Exact
+        .Boundary => .Boundary
+        .Prefix => .Prefix
+        .Suffix => .Suffix
+        .Whole => .Whole
+    }
+    m.anchored_score(w.slot, line, anchor)
+}
+
+/// One bit for each letter (any case) and digit in `text`; everything else shares one bit.
+pub fn letters(text: [u8]) -> u64 {
+    let mask: u64 = 0
+    for b in text {
+        let bit: u8 = match std.text.ascii_lower(b) {
+            c if c >= 'a' && c <= 'z' => c - 'a'
+            c if c >= '0' && c <= '9' => c - '0' + 26
+            _ => 36
+        }
+        mask |= 1u64 << bit.to_u64()
+    }
+    mask
+}

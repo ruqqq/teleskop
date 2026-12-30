@@ -1,0 +1,91 @@
+namespace teleskop
+
+// `sample` is in file_index_tests.blood.
+priv fn paths(ix: FileIndex, text: str) -> Vec<str> { ix.search(text, 10).map { hit => ix.path(hit.row) } }
+
+test "folders nearer the top come first" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "documents") == ["/home/me/Documents", "/home/me/Documents/projects/teleskop/Documents"]
+    }
+}
+
+test "words may match the name or the folders it is in" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "tele core") == ["/home/me/Documents/projects/teleskop/core"]
+        assert paths(sample(), "budget 2026") == ["/home/me/Documents/budget 2026.xlsx"]
+        assert paths(sample(), "tele budget").is_empty()
+    }
+}
+
+test "a word in a folder's name counts more than its letters scattered in a long name" {
+    provide { std.sys.MemFs } {
+        for path in ["/h/teleskop/core", "/h/testdata/corrupted_length"] { std.sys.Fs.make_dir_all(path)? }
+        let ix = FileIndex.scan(["/h"], [])
+        assert paths(ix, "tele core") == ["/h/teleskop/core", "/h/testdata/corrupted_length"]
+    }
+}
+
+test "a word may start in a folder and go on at the start of the name" {
+    provide { std.sys.MemFs } {
+        for path in ["/h/teleskop/core", "/h/teleskop/hardcore"] { std.sys.Fs.make_dir_all(path)? }
+        let ix = FileIndex.scan(["/h"], [])
+        assert paths(ix, "telecore") == ["/h/teleskop/core"]
+    }
+}
+
+test "a word in the name counts more than one in a folder" {
+    provide { std.sys.MemFs } {
+        for path in ["/h/budget/2026", "/h/old/budget 2026"] { std.sys.Fs.make_dir_all(path)? }
+        let ix = FileIndex.scan(["/h"], [])
+        assert paths(ix, "budget 2026") == ["/h/old/budget 2026", "/h/budget/2026"]
+    }
+}
+
+test "capitals, accents and missing letters" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "teleskop") == ["/home/me/Documents/projects/teleskop"]
+        // As in fzf, typing capitals means that they matter.
+        assert paths(sample(), "TELESKOP").is_empty()
+        assert paths(sample(), "café") == ["/home/me/Documents/projects/teleskop/café.txt"]
+        assert paths(sample(), "xyz").is_empty()
+        assert paths(sample(), "").is_empty()
+    }
+}
+
+test "the name of the home folder itself is not searched" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "home").is_empty()
+    }
+}
+
+test "only the best hits are kept, in order" {
+    let top = TopHits.new(3)
+    for score in [5i64, 9, 1, 7, 9] { top.offer(FileHit { row: top.hits.len(), score }) }
+    assert top.hits.map { h => h.score } == [9i64, 9, 7]
+}
+
+test "the signs of fzf work on paths" {
+    provide { std.sys.MemFs } {
+        let core = "/home/me/Documents/projects/teleskop/core"
+        assert paths(sample(), ".xlsx$") == ["/home/me/Documents/budget 2026.xlsx"]
+        let either = paths(sample(), ".xlsx$ | ^notes")
+        either.sort()
+        assert either == ["/home/me/Documents/budget 2026.xlsx", "/home/me/Documents/projects/teleskop/Documents/notes.txt"]
+        // The start of the name, wherever it is.
+        assert paths(sample(), "^core") == [core.clone()]
+        assert paths(sample(), "'main") == ["$core/main.blood"]
+        // Leaves out what is inside such a folder too.
+        assert paths(sample(), "blood !core").is_empty()
+        // Only saying what is not wanted would list everything else.
+        assert paths(sample(), "!core").is_empty()
+    }
+}
+
+test "a slash goes from a folder to what is in it" {
+    provide { std.sys.MemFs } {
+        let base = "/home/me/Documents/projects/teleskop"
+        assert paths(sample(), "teleskop/").len() == 3
+        assert paths(sample(), "tele/core") == ["$base/core"]
+        assert paths(sample(), "core/main") == ["$base/core/main.blood"]
+    }
+}

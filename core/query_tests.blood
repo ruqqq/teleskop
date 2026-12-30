@@ -1,0 +1,38 @@
+namespace teleskop
+
+/// The names that `text` finds, in the order given.
+priv fn found(text: str, names: Vec<str>) -> Vec<str> {
+    let q = Query.new(text)
+    let m = fuzzy.Matcher.new(.Smart)
+    let out: Vec<str> = []
+    for name in names { if q.score(mut m, name) is .Some(_) { out.push(name.clone()) } }
+    out
+}
+
+test "all words must be there, in any order" {
+    assert found("code vis", ["Visual Studio Code", "Xcode", "Visio"]) == ["Visual Studio Code"]
+}
+
+test "signs: exact, start, end and not" {
+    assert found("fire", ["Firefox", "File Recovery"]) == ["Firefox", "File Recovery"]
+    assert found("'fire", ["Firefox", "File Recovery"]) == ["Firefox"]
+    assert found("^note", ["Notes", "Quick Note"]) == ["Notes"]
+    assert found("note$", ["Notes", "Quick Note"]) == ["Quick Note"]
+    assert found("note !quick", ["Notes", "Quick Note"]) == ["Notes"]
+}
+
+test "a line between two words means either one" {
+    assert found("mail | ^cal", ["Mail", "Calendar", "Notes"]) == ["Mail", "Calendar"]
+    assert found("app mail | calendar", ["Mail App", "Calendar App", "Mail"]) == ["Mail App", "Calendar App"]
+    // While it is still being typed, it changes nothing.
+    assert found("mail |", ["Mail", "Notes"]) == ["Mail"]
+}
+
+test "capitals matter only if there are any" {
+    assert found("mail", ["Mail", "mail"]) == ["Mail", "mail"]
+    assert found("Mail", ["Mail", "mail"]) == ["Mail"]
+}
+
+test "plain text leaves out the signs and what is not wanted" {
+    assert Query.new("^tele 'core !test").plain() == "tele core"
+}

@@ -38,6 +38,23 @@ You need [Blood](https://blood-lang.org) 0.0.27 and a C compiler: Clang 16 or ne
 | Cmd+Enter (Ctrl+Enter on Linux) | The second action, such as "Show in folder" |
 | Escape | Clear the text, then close |
 
+### Search like in fzf
+
+Letters may be spread out, and words can be in any order: `code vis` finds Visual Studio Code. Files and folders are found by their whole path, so `tele core` finds `teleskop/core`. Teleskop never looks inside files.
+
+| Type | To find |
+|---|---|
+| `tele core` | Both words |
+| `'core` | Exactly these letters, side by side |
+| `^tele` | Names that start with it |
+| `.pdf$` | Names that end with it |
+| `!test` | Not this; add it to another word |
+| `.pdf$ \| .docx$` | Either one |
+| `teleskop/` | What is in that folder |
+| `Mail` | Capitals matter once you type one |
+
+These are the rules of [fzf](https://github.com/junegunn/fzf), with two differences: `^` means the start of the name rather than of the path, and what is inside a matching folder is listed only if you type the slash.
+
 ### Change the shortcut and other settings
 
 Search for "Teleskop Settings" and press Enter. That opens `~/.config/teleskop/config.toml`, where each line has a `#` in front until you change it:
@@ -76,9 +93,11 @@ core/            Everything that is the same on both systems. Never opens a wind
   registry.blood   The list of plugins
   plugins/         One file per plugin
   launcher.blood   What the window holds: text, rows, selection
+  query.blood      What can be typed: the rules of fzf
   search.blood     Scoring and ranking
   settings.blood   Writes the first settings file and notices changes to it
   file_index.blood The file list, laid out for fast searching
+  file_search.blood  Finds files and folders by their path
   refresher.blood  Rebuilds the plugins in the background
   theme.blood      Colours and sizes for both windows
 linux/           The X11 window. Start at app.blood, the event loop.
@@ -164,7 +183,7 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 | | Linux | macOS |
 |---|---|---|
 | Shortcut to window on screen | 4 to 8 ms | about 33 ms, of which Teleskop takes 6 to 10 |
-| Key press to new results drawn | 4 to 18 ms | 3 to 15 ms |
+| Searching apps and 512,000 paths, for one key press | not measured | 3 to 10 ms for most searches, 15 to 35 for several short words |
 | Looking through the whole disk, in the background | about 1 s | about 2 s of processor time, more the first time |
 | Processor use while hidden | none | under 0.1% |
 | Memory while hidden | not measured | about 40 MB, or 65 MB once the window has been used, with 512,000 files listed |

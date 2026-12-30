@@ -33,7 +33,7 @@ impl teleskop.Plugin for Files {
                 subtitle: teleskop.shorten(p.home, std.path.parent(path) ?? "/")
                 kind: if folder { .Folder } else { .File }
                 // Folders are fewer and more often wanted.
-                score: hit.score + teleskop.closeness(s.text, title) + if folder { 6 } else { 0 }
+                score: hit.score + teleskop.closeness(s.plain, title) + if folder { 6 } else { 0 }
                 title
                 action: .Open(path.clone())
                 alt: .Some(teleskop.Alternative { label: "Show in folder", action: .Reveal(path) })
