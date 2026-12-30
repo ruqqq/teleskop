@@ -1,5 +1,13 @@
 namespace teleskop
 
+/// A time of day long after these tests, so that no folder counts as changed just now.
+const LATER: std.time.Timestamp = std.time.Timestamp { ns: 4_000_000_000_000_000_000 }
+
+/// Reads every folder, as the first scan does.
+fn scan_afresh(roots: Vec<str>, skip: Vec<str>) -> FileIndex needs { std.sys.Fs } {
+    FileIndex.scan(roots, skip, FileIndex.empty(), LATER)
+}
+
 /// A small home folder, on a disk that exists only in memory.
 fn sample() -> FileIndex needs { std.sys.Fs } {
     for file in [
@@ -14,7 +22,7 @@ fn sample() -> FileIndex needs { std.sys.Fs } {
             std.sys.Fs.write(path, [1u8])?
         }).ok()
     }
-    FileIndex.scan(["/home/me"], [])
+    scan_afresh(["/home/me"], [])
 }
 
 test "scanning skips hidden files and unwanted folders" {
@@ -23,7 +31,7 @@ test "scanning skips hidden files and unwanted folders" {
             std.sys.Fs.make_dir_all(std.path.parent(path)?)?
             std.sys.Fs.write(path, [1u8])?
         }
-        let ix = FileIndex.scan(["/h"], ["node_modules"])
+        let ix = scan_afresh(["/h"], ["node_modules"])
         let found: Vec<str> = []
         for row in 0..ix.len() { found.push(ix.path(row)) }
         found.sort()

@@ -1,0 +1,30 @@
+namespace teleskop
+
+/// What the worker would be asked for if the window opened now: `true` for every folder, `false`
+/// for only those that changed, `.None` for nothing.
+priv fn asked_on_opening(r: Refresher, mut state: RefreshState) -> Option<bool> needs { std.sys.Clock } {
+    r.request_if_stale(mut state)
+    // As if the worker had answered.
+    state.waiting = false
+    r.requests.try_recv().ok()
+}
+
+test "every folder is read at first and once a day, otherwise only changed ones" {
+    provide { std.sys.Clock.Test } {
+        let r = Refresher.open()
+        defer r.close()
+        let state = RefreshState.new()
+        r.request(mut state)
+        assert r.requests.try_recv().ok() == .Some(true)
+        state.waiting = false
+
+        std.sys.Clock.TestControl.advance(std.time.seconds(59))
+        assert asked_on_opening(r, mut state) == .None
+        std.sys.Clock.TestControl.advance(std.time.seconds(1))
+        assert asked_on_opening(r, mut state) == .Some(false)
+        std.sys.Clock.TestControl.advance(std.time.seconds(24 * 60 * 60))
+        assert asked_on_opening(r, mut state) == .Some(true)
+        std.sys.Clock.TestControl.advance(std.time.seconds(60))
+        assert asked_on_opening(r, mut state) == .Some(false)
+    }
+}

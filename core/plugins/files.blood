@@ -14,9 +14,13 @@ pub fn Files.from_cache(env: teleskop.Environment) -> Files needs { std.sys.Fs }
     Files { index: teleskop.FileIndex.load(cache_path(env)), home: env.home.clone() }
 }
 
-/// Looks at the disk, which can take seconds, and saves what it finds for next time.
-pub fn Files.scan(env: teleskop.Environment) -> Files needs { std.sys.Fs } {
-    let index = teleskop.FileIndex.scan(env.config.folders, env.config.skip)
+/// Looks at the disk and saves what it finds for next time. With `everything`, every folder is
+/// read, which can take seconds; otherwise only those that changed since the last time.
+pub fn Files.scan(env: teleskop.Environment, everything: bool) -> Files needs { std.sys.Fs, std.sys.Clock } {
+    // Read back from the disk: the last index itself is in use by the window, and a second one
+    // kept here would take memory all day.
+    let old = if everything { teleskop.FileIndex.empty() } else { teleskop.FileIndex.load(cache_path(env)) }
+    let index = teleskop.FileIndex.scan(env.config.folders, env.config.skip, old, std.sys.Clock.wall())
     index.save(cache_path(env))
     Files { index: move index, home: env.home.clone() }
 }

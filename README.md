@@ -97,6 +97,7 @@ core/            Everything that is the same on both systems. Never opens a wind
   search.blood     Scoring and ranking
   settings.blood   Writes the first settings file and notices changes to it
   file_index.blood The file list, laid out for fast searching
+  file_scan.blood  Looks at the disk, and only at folders that changed if it can
   file_search.blood  Finds files and folders by their path
   refresher.blood  Rebuilds the plugins in the background
   theme.blood      Colours and sizes for both windows
@@ -184,7 +185,8 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 |---|---|---|
 | Shortcut to window on screen | 4 to 8 ms | about 33 ms, of which Teleskop takes 6 to 10 |
 | Searching apps and 512,000 paths, for one key press | not measured | 3 to 10 ms for most searches, 15 to 35 for several short words |
-| Looking through the whole disk, in the background | about 1 s | about 2 s of processor time, more the first time |
+| Reading every folder, in the background, at the start and once a day | about 1 s | about 2 s of processor time, more the first time |
+| Looking for new files when the window opens, in the background | not measured | about 0.2 s of processor time |
 | Processor use while hidden | none | under 0.1% |
 | Memory while hidden | not measured | about 40 MB, or 65 MB once the window has been used, with 512,000 files listed |
 

@@ -7,8 +7,13 @@ namespace teleskop
 /// The disk is looked at again when the window opens and the last look is at least this old.
 priv const STALE_AFTER_NS: u64 = 60_000_000_000
 
+/// How often such a look reads every folder again, and not only those that changed. Some disks,
+/// such as a few network ones, don't say when a folder changed.
+priv const READ_ALL_AFTER_NS: u64 = 86_400_000_000_000
+
 /// `linear` means the compiler insists that it is closed, exactly once.
 pub linear struct Refresher {
+    /// `true` asks to read every folder, `false` only those that changed.
     pub requests: std.sync.Channel<bool>
     pub results: std.sync.Channel<Plugins>
 }
@@ -18,6 +23,7 @@ pub linear struct Refresher {
 pub struct RefreshState {
     pub waiting: bool = false
     priv asked_at: u64 = 0
+    priv read_all_at: u64 = 0
 }
 
 pub fn RefreshState.new() -> RefreshState { RefreshState {} }
@@ -29,22 +35,28 @@ pub fn Refresher.open() -> Refresher {
 /// The worker, to be run in a `fork`: answers each request with one set of plugins, and returns
 /// after `stop`. It takes the channels one by one because a `fork` may borrow a channel from
 /// outside, but not a struct of them.
-pub fn refresh_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<Plugins>, env: Environment) needs { std.sys.Fs } {
-    while (try requests.recv()) is .Ok(_) {
-        let _ = results.send(Plugins.refresh(env))
+pub fn refresh_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<Plugins>, env: Environment) needs { std.sys.Fs, std.sys.Clock } {
+    while (try requests.recv()) is .Ok(everything) {
+        let _ = results.send(Plugins.refresh(env, everything))
     }
 }
 
-/// Asks for new plugins, unless some are already on their way.
-pub fn Refresher.request(r: Refresher, mut state: RefreshState) needs { std.sys.Clock } {
-    if state.waiting { return }
-    state.waiting = r.requests.try_send(true).is_ok()
-    state.asked_at = std.sys.Clock.now()
-}
+/// Asks for new plugins, unless some are already on their way. Reads every folder, so it is right
+/// for the first time and for when the user asks. The first time also takes care of changed
+/// settings, because those start the window afresh.
+pub fn Refresher.request(r: Refresher, mut state: RefreshState) needs { std.sys.Clock } { r.ask(mut state, true) }
 
 /// Asks only if the last answer is getting old.
 pub fn Refresher.request_if_stale(r: Refresher, mut state: RefreshState) needs { std.sys.Clock } {
-    if std.sys.Clock.now() - state.asked_at >= STALE_AFTER_NS { r.request(mut state) }
+    let now = std.sys.Clock.now()
+    if now - state.asked_at >= STALE_AFTER_NS { r.ask(mut state, now - state.read_all_at >= READ_ALL_AFTER_NS) }
+}
+
+priv fn Refresher.ask(r: Refresher, mut state: RefreshState, everything: bool) needs { std.sys.Clock } {
+    if state.waiting { return }
+    state.waiting = r.requests.try_send(everything).is_ok()
+    state.asked_at = std.sys.Clock.now()
+    if state.waiting && everything { state.read_all_at = state.asked_at }
 }
 
 /// The new plugins, if they are ready. Never waits.

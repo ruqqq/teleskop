@@ -1,20 +1,23 @@
 /// Saves the file index and loads it again.
 ///
-/// The format is private to Teleskop: a version line, the row count, then each column in turn.
+/// The format is private to Teleskop: a version line, the number of rows and of folders, then each
+/// column in turn.
 /// A file that is missing, damaged or from another version simply gives an empty index, and the
 /// scan that follows every start fills it again.
 namespace teleskop
 
 /// Change this whenever the format changes.
-priv const MAGIC: str = "teleskop files 1\n"
+priv const MAGIC: str = "teleskop files 2\n"
 
 pub fn FileIndex.save(ix: FileIndex, path: str) needs { std.sys.Fs } {
-    let out = std.bytes.Bytes.with_capacity(32 + ix.names.len() + ix.len() * 9)
+    let out = std.bytes.Bytes.with_capacity(40 + ix.names.len() + ix.len() * 9 + ix.changed.len() * 8)
     out.push_str(MAGIC)
     out.push_u64_le(ix.len())
+    out.push_u64_le(ix.changed.len())
     for end in ix.ends { out.push_u32_le(end) }
     for parent in ix.parents { out.push_u32_le(parent) }
     for folder in ix.folders { out.push_byte(if folder { 1 } else { 0 }) }
+    for time in ix.changed { out.push_u64_le(time.cast_unsigned()) }
     out.push_bytes(ix.names.view_of())
     // Losing the cache only makes the next start slower, so a full disk is not worth an error.
     let _ = (try {
@@ -30,11 +33,14 @@ pub fn FileIndex.load(path: str) -> FileIndex needs { std.sys.Fs } {
 
 pub fn FileIndex.decode(bytes: [u8]) -> Option<FileIndex> {
     let magic = MAGIC.len()
-    if bytes.len() < magic + 8 || bytes[0..magic] != std.bytes.of_str(MAGIC).view_of() { return .None }
+    if bytes.len() < magic + 16 || bytes[0..magic] != std.bytes.of_str(MAGIC).view_of() { return .None }
     let rows = std.bytes.load_u64_le(bytes, magic)
-    let start = magic + 8
-    if rows > MAX_ROWS * 2 || bytes.len() < start + rows * 9 { return .None }
-    let names = bytes[start + rows * 9..]
+    let folders = std.bytes.load_u64_le(bytes, magic + 8)
+    if rows > MAX_ROWS * 2 || folders > rows { return .None }
+    let start = magic + 16
+    let times = start + rows * 9
+    if bytes.len() < times + folders * 8 { return .None }
+    let names = bytes[times + folders * 8..]
 
     let ix = FileIndex.with_room(rows, names.len())
     ix.names.push_bytes(names)
@@ -51,5 +57,8 @@ pub fn FileIndex.decode(bytes: [u8]) -> Option<FileIndex> {
         ix.folders.push(bytes[start + rows * 8 + row] == 1)
         name_start = end
     }
+    if ix.folders.count({ f => f }) != folders { return .None }
+    ix.changed.reserve(folders)
+    for n in 0..folders { ix.changed.push(std.bytes.load_i64_le(bytes, times + n * 8)) }
     .Some(ix)
 }

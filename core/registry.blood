@@ -20,8 +20,9 @@ pub fn Plugins.start(env: Environment) -> Plugins needs { std.sys.Fs } {
 }
 
 /// Builds every plugin with the latest from disk. Runs in the background, so it may take a while.
-pub fn Plugins.refresh(env: Environment) -> Plugins needs { std.sys.Fs } {
-    Plugins.build(env, teleskop.files.Files.scan(env))
+/// `everything` is slower, and doesn't rely on what the last look found.
+pub fn Plugins.refresh(env: Environment, everything: bool) -> Plugins needs { std.sys.Fs, std.sys.Clock } {
+    Plugins.build(env, teleskop.files.Files.scan(env, everything))
 }
 
 /// Files are passed in because they alone are slow to find. The rest are built the same way both times.

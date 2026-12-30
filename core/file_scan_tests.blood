@@ -1,0 +1,73 @@
+/// These use a real folder, because only a real disk keeps times of change.
+namespace teleskop
+
+priv fn put(folder: str, file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$folder/$file"
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, [1u8])?
+}
+
+/// Every path below `root`, in alphabetical order.
+priv fn all_paths(ix: FileIndex, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in 1..ix.len() { out.push(ix.path(row)[root.len() + 1..].clone()) }
+    out.sort()
+    out
+}
+
+/// Linux notes times in steps of a few thousandths of a second. Changes `folder` until its time
+/// moves on, so that later changes have a later time than earlier ones.
+priv fn wait_for_next_time(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = std.sys.Fs.stat(folder)?.changed
+    while std.sys.Fs.stat(folder)?.changed == start {
+        put(folder, "tick")?
+        std.sys.Fs.remove("$folder/tick")?
+    }
+}
+
+test "a second look finds what was added, removed and renamed" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.path().clone()
+        for file in ["a/one.txt", "a/deep/two.txt", "b/three.txt", "c/four.txt"] { put(root, file)? }
+        let old = scan_afresh([root.clone()], [])
+
+        wait_for_next_time(root)?
+        put(root, "a/deep/new/five.txt")?
+        std.sys.Fs.remove("$root/b/three.txt")?
+        std.sys.Fs.rename("$root/c", "$root/d")?
+        let again = FileIndex.scan([root.clone()], [], old, LATER)
+        let afresh = scan_afresh([root.clone()], [])
+
+        assert all_paths(again, root) == ["a", "a/deep", "a/deep/new", "a/deep/new/five.txt", "a/deep/two.txt", "a/one.txt", "b", "d", "d/four.txt"]
+        assert all_paths(again, root) == all_paths(afresh, root)
+    }
+}
+
+/// The old index says something that isn't true, to see whether it is believed.
+priv fn with_wrong_name(ix: FileIndex) -> FileIndex needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "/cache/files.index"
+    ix.save(path)
+    let bytes = std.sys.Fs.read(path)?
+    // The last name is the last thing in the file.
+    bytes[bytes.len() - 1] = 'X'
+    FileIndex.decode(bytes) ?? FileIndex.empty()
+}
+
+test "a folder that didn't change is not read again" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.path().clone()
+        put(root, "a/one.txt")?
+        let now = scan_afresh([root.clone()], [])
+        let wrong = provide { std.sys.MemFs } { with_wrong_name(now)? }
+        let believed = FileIndex.scan([root.clone()], [], wrong, LATER)
+        // At this time of day the folder changed a moment ago, so it can't be trusted yet.
+        let checked = FileIndex.scan([root.clone()], [], wrong, std.sys.Clock.wall())
+
+        assert all_paths(believed, root) == ["a", "a/one.txX"]
+        assert all_paths(checked, root) == ["a", "a/one.txt"]
+    }
+}

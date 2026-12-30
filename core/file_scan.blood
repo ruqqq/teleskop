@@ -1,0 +1,132 @@
+/// Looks at the disk and builds the file index from it.
+///
+/// Reading what is in every folder is by far the slowest thing Teleskop does, and between two
+/// looks hardly any folder changes. So each folder's time of change is kept, and a folder whose
+/// time is still the same is copied from the last index instead of being read again. Asking for
+/// that time takes a small part of the work of reading a folder.
+namespace teleskop
+
+/// The time of change of a folder that must be read again next time, whatever the disk says.
+const READ_AGAIN: i64 = 0
+
+/// Some disks note times only roughly. A folder that changed this shortly ago could change once
+/// more and still have the same time, so its time isn't trusted yet.
+priv const TOO_RECENT_NS: i64 = 3_000_000_000
+
+/// Stops an endless or enormous disk from using up all memory.
+priv const MAX_ROWS: u64 = 4_000_000
+
+/// Walks `roots` and everything in them, one level at a time. Leaves out hidden names, the
+/// folder names in `skip`, and folders that can't be read.
+///
+/// `old` is the index of last time, made with the same `skip`. With an empty one, every folder is
+/// read. `now` is the time of day.
+pub fn FileIndex.scan(roots: Vec<str>, skip: Vec<str>, old: FileIndex, now: std.time.Timestamp) -> FileIndex needs { std.sys.Fs } {
+    let ix = FileIndex.empty()
+    let before = Before.of(old)
+    for root in roots { ix.push(root, NO_PARENT, true) }
+    for row in 0..ix.len() { before.rows.push(old.root_row(ix.name(row))) }
+    // The index is its own to-do list: rows found while looking at row `at` land behind it.
+    let at: u64 = 0
+    while at < ix.len() && ix.len() < MAX_ROWS {
+        if ix.folders[at] {
+            let changed = if is_bundle(ix.name(at)) { READ_AGAIN } else { ix.look_into(at, skip, old, mut before, now) }
+            ix.changed.push(changed)
+        }
+        at += 1
+    }
+    // Only if there were too many rows to look into all folders.
+    for row in at..ix.len() { if ix.folders[row] { ix.changed.push(READ_AGAIN) } }
+    ix.compact()
+}
+
+/// Adds what is in the folder at row `at`. Returns the folder's time of change, to compare with
+/// next time.
+priv fn FileIndex.look_into(mut ix: FileIndex, at: u64, skip: Vec<str>, old: FileIndex, mut before: Before, now: std.time.Timestamp) -> i64
+needs { std.sys.Fs } {
+    let path = ix.path(at)
+    // Asked before reading: a change in between then counts as new next time.
+    let changed = time_of_change(path, now)
+    let old_row = before.rows[at]
+    let (first, end) = if old_row == NOT_THERE { (0u64, 0u64) } else { before.inside(old, old_row) }
+    if changed != READ_AGAIN && old_row != NOT_THERE && before.changed[old_row.to_u64()] == changed {
+        for row in first..end {
+            ix.push(old.name_text(row), at.to_u32(), old.folders[row])
+            before.rows.push(row.to_u32())
+        }
+        return changed
+    }
+    // Not being allowed in may end without the folder itself changing.
+    let entries = std.sys.Fs.list(path) ?? return READ_AGAIN
+    // Its folders may still be the same inside, so they are looked up by name.
+    let known: Map<str, u32> = Map.new()
+    for row in first..end { if old.folders[row] { known.insert(old.name_text(row), row.to_u32()) } }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        let folder = e.kind is .Dir
+        if folder && skip.contains(e.name) { continue }
+        ix.push(e.name, at.to_u32(), folder)
+        before.rows.push(if folder { known.get_cloned(e.name) ?? NOT_THERE } else { NOT_THERE })
+    }
+    changed
+}
+
+/// The `changed` time rather than `modified`: programs that unpack or copy files set `modified`
+/// back to an older time, and nothing can do that to `changed`.
+priv fn time_of_change(path: str, now: std.time.Timestamp) -> i64 needs { std.sys.Fs } {
+    // Follows links, because a configured folder may be one.
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return READ_AGAIN
+    if stat.changed.ns > now.ns - TOO_RECENT_NS { READ_AGAIN } else { stat.changed.ns }
+}
+
+// ---- The index of last time ----
+
+/// The row of something that wasn't in the old index.
+priv const NOT_THERE: u32 = 0xffff_ffff
+
+/// What makes it quick to find things in the old index. Thrown away after the scan.
+priv struct Before {
+    /// For each row of the new index, the same file or folder in the old one.
+    rows: Vec<u32> = []
+    /// For each old row, the first row inside it. The others follow directly after.
+    first_inside: Vec<u32>
+    /// For each old row, its time of change.
+    changed: Vec<i64>
+}
+
+priv fn Before.of(old: FileIndex) -> Before {
+    let b = Before { first_inside: Vec.filled(old.len(), NOT_THERE), changed: Vec.filled(old.len(), READ_AGAIN) }
+    let folder: u64 = 0
+    for row in 0..old.len() {
+        let parent = old.parents[row]
+        if parent != NO_PARENT && b.first_inside[parent.to_u64()] == NOT_THERE { b.first_inside[parent.to_u64()] = row.to_u32() }
+        if old.folders[row] {
+            b.changed[row] = old.changed[folder]
+            folder += 1
+        }
+    }
+    b
+}
+
+/// The old rows inside `folder`: from the first number up to, but not including, the second.
+priv fn Before.inside(b: Before, old: FileIndex, folder: u32) -> (u64, u64) {
+    let first = b.first_inside[folder.to_u64()]
+    if first == NOT_THERE { return (0, 0) }
+    let end = first.to_u64()
+    while end < old.len() && old.parents[end] == folder { end += 1 }
+    (first.to_u64(), end)
+}
+
+/// The row of a configured folder. They are the first rows.
+priv fn FileIndex.root_row(ix: FileIndex, path: [u8]) -> u32 {
+    for row in 0..ix.len() {
+        if ix.parents[row] != NO_PARENT { break }
+        if ix.name(row) == path { return row.to_u32() }
+    }
+    NOT_THERE
+}
+
+/// macOS shows these folders as if they were single files.
+priv fn is_bundle(name: [u8]) -> bool {
+    name.ends_with(".app") || name.ends_with(".photoslibrary") || name.ends_with(".xcodeproj")
+}

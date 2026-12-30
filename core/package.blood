@@ -2,7 +2,7 @@
 /// It never opens a window, so all of it can be tested with `blood test`.
 Package {
     name: "teleskop"
-    version: "2026.12.3015"
+    version: "2026.12.3019"
     caps: [.Env, .Fs, .Process, .Clock]
     deps: [
         Dep { name: "fuzzy", source: .Blood }

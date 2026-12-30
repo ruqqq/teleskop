@@ -20,7 +20,7 @@ test "words may match the name or the folders it is in" {
 test "a word in a folder's name counts more than its letters scattered in a long name" {
     provide { std.sys.MemFs } {
         for path in ["/h/teleskop/core", "/h/testdata/corrupted_length"] { std.sys.Fs.make_dir_all(path)? }
-        let ix = FileIndex.scan(["/h"], [])
+        let ix = scan_afresh(["/h"], [])
         assert paths(ix, "tele core") == ["/h/teleskop/core", "/h/testdata/corrupted_length"]
     }
 }
@@ -28,7 +28,7 @@ test "a word in a folder's name counts more than its letters scattered in a long
 test "a word may start in a folder and go on at the start of the name" {
     provide { std.sys.MemFs } {
         for path in ["/h/teleskop/core", "/h/teleskop/hardcore"] { std.sys.Fs.make_dir_all(path)? }
-        let ix = FileIndex.scan(["/h"], [])
+        let ix = scan_afresh(["/h"], [])
         assert paths(ix, "telecore") == ["/h/teleskop/core"]
     }
 }
@@ -36,7 +36,7 @@ test "a word may start in a folder and go on at the start of the name" {
 test "a word in the name counts more than one in a folder" {
     provide { std.sys.MemFs } {
         for path in ["/h/budget/2026", "/h/old/budget 2026"] { std.sys.Fs.make_dir_all(path)? }
-        let ix = FileIndex.scan(["/h"], [])
+        let ix = scan_afresh(["/h"], [])
         assert paths(ix, "budget 2026") == ["/h/old/budget 2026", "/h/budget/2026"]
     }
 }

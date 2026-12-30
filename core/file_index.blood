@@ -17,46 +17,24 @@ pub struct FileIndex {
     /// Which letters and digits a name has, as bits. See `letters`.
     priv masks: Vec<u64>
     priv folders: Vec<bool>
+    /// When each folder last changed, for the next scan. One for each folder and none for files,
+    /// to save memory.
+    priv changed: Vec<i64>
 }
 
 /// The parent of a configured folder: nothing.
-priv const NO_PARENT: u32 = 0xffff_ffff
-
-/// Stops an endless or enormous disk from using up all memory.
-priv const MAX_ROWS: u64 = 4_000_000
+const NO_PARENT: u32 = 0xffff_ffff
 
 pub fn FileIndex.empty() -> FileIndex {
-    FileIndex { names: std.bytes.Bytes.new(), ends: [], parents: [], masks: [], folders: [] }
+    FileIndex { names: std.bytes.Bytes.new(), ends: [], parents: [], masks: [], folders: [], changed: [] }
 }
 
 pub fn FileIndex.len(ix: FileIndex) -> u64 { ix.ends.len() }
 
-// ---- Building ----
-
-/// Walks `roots` and everything in them, one level at a time. Leaves out hidden names, the
-/// folder names in `skip`, and folders that can't be read.
-pub fn FileIndex.scan(roots: Vec<str>, skip: Vec<str>) -> FileIndex needs { std.sys.Fs } {
-    let ix = FileIndex.empty()
-    for root in roots { ix.push(root, NO_PARENT, true) }
-    // The index is its own to-do list: rows found while looking at row `at` land behind it.
-    let at: u64 = 0
-    while at < ix.len() && ix.len() < MAX_ROWS {
-        if ix.folders[at] && !is_bundle(ix.name(at)) {
-            let entries = std.sys.Fs.list(ix.path(at)) ?? []
-            for e in entries {
-                if e.name.starts_with(".") { continue }
-                let folder = e.kind is .Dir
-                if folder && skip.contains(e.name) { continue }
-                ix.push(e.name, at.to_u32(), folder)
-            }
-        }
-        at += 1
-    }
-    ix.compact()
-}
+// ---- Building (see also `file_scan.blood`) ----
 
 /// Lists that grow take up to twice the room they need. With this many rows, that is worth a copy.
-priv fn FileIndex.compact(ix: FileIndex) -> FileIndex {
+fn FileIndex.compact(ix: FileIndex) -> FileIndex {
     let out = FileIndex.with_room(ix.len(), ix.names.len())
     out.names.push_bytes(ix.names.view_of())
     for row in 0..ix.len() {
@@ -65,12 +43,14 @@ priv fn FileIndex.compact(ix: FileIndex) -> FileIndex {
         out.masks.push(ix.masks[row])
         out.folders.push(ix.folders[row])
     }
+    out.changed.reserve(ix.changed.len())
+    for time in ix.changed { out.changed.push(time) }
     out
 }
 
 /// Empty, with exactly enough room for `rows` rows whose names take `bytes` in total.
 fn FileIndex.with_room(rows: u64, bytes: u64) -> FileIndex {
-    let ix = FileIndex { names: std.bytes.Bytes.with_capacity(bytes), ends: [], parents: [], masks: [], folders: [] }
+    let ix = FileIndex { names: std.bytes.Bytes.with_capacity(bytes), ends: [], parents: [], masks: [], folders: [], changed: [] }
     ix.ends.reserve(rows)
     ix.parents.reserve(rows)
     ix.masks.reserve(rows)
@@ -78,12 +58,7 @@ fn FileIndex.with_room(rows: u64, bytes: u64) -> FileIndex {
     ix
 }
 
-/// macOS shows these folders as if they were single files.
-priv fn is_bundle(name: [u8]) -> bool {
-    name.ends_with(".app") || name.ends_with(".photoslibrary") || name.ends_with(".xcodeproj")
-}
-
-priv fn FileIndex.push(mut ix: FileIndex, name: str, parent: u32, folder: bool) {
+fn FileIndex.push(mut ix: FileIndex, name: str, parent: u32, folder: bool) {
     ix.names.push_str(name)
     ix.ends.push(ix.names.len().to_u32())
     ix.parents.push(parent)
