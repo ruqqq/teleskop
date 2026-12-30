@@ -1,0 +1,49 @@
+namespace teleskop
+
+priv fn mac() -> Environment {
+    Environment {
+        os: .MacOs
+        home: "/Users/me"
+        config_dir: "/Users/me/.config/teleskop"
+        cache_dir: "/cache"
+        data_dirs: []
+        config: Config.default("/Users/me", .MacOs)
+    }
+}
+
+test "the first settings file changes nothing, and is never written over" {
+    provide { std.sys.MemFs } {
+        let env = mac()
+        write_first_settings(env.config_path())
+        let first = Config.parse(std.sys.Fs.read_text(env.config_path())?, env.home, env.os)?
+        assert first.hotkey == env.config.hotkey && first.skip == env.config.skip
+
+        std.sys.Fs.write(env.config_path(), b"mine")?
+        write_first_settings(env.config_path())
+        assert std.sys.Fs.read_text(env.config_path())? == "mine"
+    }
+}
+
+test "a change is noticed once" {
+    provide { std.sys.MemFs } {
+        let env = mac()
+        write_first_settings(env.config_path())
+        let w = SettingsWatch.start(env.config_path())
+        assert w.look(env) == .Same
+        std.sys.Fs.write(env.config_path(), b"hotkey = \"cmd+k\"")?
+        assert w.look(env) == .Changed
+        assert w.look(env) == .Same
+    }
+}
+
+test "a mistake keeps the old settings and says why" {
+    provide { std.sys.MemFs } {
+        let env = mac()
+        write_first_settings(env.config_path())
+        let w = SettingsWatch.start(env.config_path())
+        std.sys.Fs.write(env.config_path(), b"animations = false\nhotkey = ")?
+        assert w.look(env) == .Mistake("config.toml has a mistake on line 2, so nothing changed")
+        std.sys.Fs.write(env.config_path(), b"hotkey = \"cmmd+space\"")?
+        assert w.look(env) == .Mistake("'cmmd+space' is not a shortcut I know, so nothing changed")
+    }
+}

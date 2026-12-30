@@ -30,7 +30,7 @@ priv fn Plugins.build(env: Environment, move files: teleskop.files.Files) -> Plu
         apps: teleskop.apps.Apps.scan(env)
         calculator: teleskop.calculator.Calculator {}
         files: move files
-        system: teleskop.system.System.new(env.os)
+        system: teleskop.system.System.new(env)
         web: teleskop.web.Web { address: env.config.web_search.clone() }
     }
 }

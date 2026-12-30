@@ -58,6 +58,7 @@ needs { X11, Cairo, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, s
         std.sys.Stdio.eprintln("teleskop: this screen can't show see-through windows")
         return false
     }
+    teleskop.write_first_settings(env.config_path())
     let app = App {
         d
         clipboard: Clipboard.open(d, window.id)

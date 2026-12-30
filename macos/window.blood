@@ -2,8 +2,8 @@
 /// start, then shown and hidden, so opening it is immediate.
 namespace teleskop_macos
 
-/// How long to wait for an event before looking around. Hidden, only the shortcut matters, and
-/// that wakes the loop by itself.
+/// How long to wait for an event before looking around. Hidden, only a change of the settings
+/// needs looking for: the shortcut wakes the loop by itself.
 priv const WAIT_VISIBLE_MS: u64 = 16
 priv const WAIT_HIDDEN_MS: u64 = 1000
 
@@ -36,8 +36,17 @@ priv struct Session {
     running: bool = true
 }
 
-/// Runs until asked to quit. Returns `false` if it couldn't start.
-pub fn run(env: teleskop.Environment) -> bool
+/// Why `run` returned.
+@derive(Copy)
+pub enum Ended {
+    Quit
+    CouldNotStart
+    /// Run again with the new settings. Starting afresh is quick, and applies every setting without
+    /// each part having to know how to change.
+    SettingsChanged
+}
+
+pub fn run(env: teleskop.Environment) -> Ended
 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let (w, h) = (teleskop.WIDTH.to_f32(), teleskop.panel_height().to_f32())
     // `NonActivating`: the program you were using stays in front and gets the keyboard back.
@@ -45,7 +54,7 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
     let window = ui.Window.open(w, h, "Teleskop", .Dark, mode)
     if !window.is_open() {
         std.sys.Stdio.eprintln("teleskop: could not open a window")
-        return false
+        return .CouldNotStart
     }
     defer window.close()
     let host = window.host_handle()
@@ -61,6 +70,10 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
     present(app, mut scene, mut window)
     s.claim_shortcut(mut window, env)
 
+    teleskop.write_first_settings(env.config_path())
+    let settings = teleskop.SettingsWatch.start(env.config_path())
+    let ended = Ended.Quit
+
     let refresher = teleskop.Refresher.open()
     let requests = refresher.requests
     let results = refresher.results
@@ -72,7 +85,17 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
             let wait = if s.visible { WAIT_VISIBLE_MS } else { WAIT_HIDDEN_MS }
             if !window.poll_inputs(wait, mut events, mut scene, mut app, ui.OutlineText {}) { break }
             for todo in app.take_todo() { s.perform(todo, mut app, mut scene, mut window, refresher) }
-            if !s.visible { continue }
+            if !s.visible {
+                match settings.look(env) {
+                    .Same => {}
+                    .Mistake(words) => s.news = words
+                    .Changed => {
+                        ended = .SettingsChanged
+                        break
+                    }
+                }
+                continue
+            }
             s.each_turn(mut app, mut scene, refresher)
             present(app, mut scene, mut window)
         }
@@ -80,7 +103,7 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
         std.tasks.Task.join_ok(move worker)
     }
     refresher.close()
-    true
+    ended
 }
 
 /// Draws, if anything changed since the last time.

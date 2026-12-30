@@ -21,13 +21,17 @@ pub fn Environment.read() -> Environment needs { std.sys.Env, std.sys.Fs, std.sy
     let os = std.os.target()
     Environment {
         os
-        config: Config.load("$config_dir/config.toml", home, os)
+        config: Config.load(settings_file(config_dir), home, os)
         data_dirs: linux_data_dirs(home)
         home
         config_dir
         cache_dir
     }
 }
+
+pub fn Environment.config_path(e: Environment) -> str { settings_file(e.config_dir) }
+
+priv fn settings_file(config_dir: str) -> str { std.path.join(config_dir, "config.toml") }
 
 /// The folders the desktop itself searches, the user's own first.
 /// https://specifications.freedesktop.org/basedir-spec/latest/

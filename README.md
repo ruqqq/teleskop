@@ -29,7 +29,15 @@ You need [Blood](https://blood-lang.org) 0.0.27 and a C compiler: Clang 16 or ne
 | Ctrl+Enter (Cmd+Enter) | The second action, such as "Show in folder" |
 | Escape | Clear the text, then close |
 
-Settings go in `~/.config/teleskop/config.toml`. [config.example.toml](config.example.toml) lists them all.
+### Change the shortcut and other settings
+
+Search for "Teleskop Settings" and press Enter. That opens `~/.config/teleskop/config.toml`, where each line has a `#` in front until you change it:
+
+```toml
+hotkey = "cmd+space"
+```
+
+On a Mac, a change works a second or two after you save it, once the window is closed. If there is a mistake in it, the old settings stay and Teleskop says why the next time it opens. On Linux, restart Teleskop after a change. [config.example.toml](config.example.toml) lists every setting.
 
 ### If the shortcut is taken
 
@@ -39,11 +47,7 @@ GNOME uses Alt+Space for its window menu. Teleskop then uses **Ctrl+Alt+Space** 
 gsettings set org.gnome.desktop.wm.keybindings activate-window-menu "[]"
 ```
 
-On a Mac, two programs can hold the same shortcut and macOS doesn't tell either of them, so Teleskop can't warn you. ChatGPT, for example, also uses Option+Space. If something else opens, change the shortcut there, or set another one for Teleskop in `config.toml` and restart it:
-
-```toml
-hotkey = "cmd+space"
-```
+On a Mac, two programs can hold the same shortcut and macOS doesn't tell either of them, so Teleskop can't warn you. ChatGPT, for example, also uses Option+Space. If something else opens, change the shortcut there, or set another one for Teleskop in its settings.
 
 For Cmd+Space, first turn it off in Spotlight (System Settings, Keyboard, Keyboard Shortcuts) and in Raycast if you have it.
 
@@ -64,6 +68,7 @@ core/            Everything that is the same on both systems. Never opens a wind
   plugins/         One file per plugin
   launcher.blood   What the window holds: text, rows, selection
   search.blood     Scoring and ranking
+  settings.blood   Writes the first settings file and notices changes to it
   file_index.blood The file list, laid out for fast searching
   refresher.blood  Rebuilds the plugins in the background
   theme.blood      Colours and sizes for both windows

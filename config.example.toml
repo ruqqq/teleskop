@@ -1,5 +1,5 @@
 # Copy this to ~/.config/teleskop/config.toml and change what you like.
-# Everything is optional. These are the defaults. Restart Teleskop after a change.
+# Everything is optional. These are the defaults. On Linux, restart Teleskop after a change.
 
 # ctrl, alt, shift and super (Command on a Mac), then a letter, a digit, space, tab, return or f1-f12.
 hotkey = "alt+space"

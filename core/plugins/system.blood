@@ -10,8 +10,12 @@ pub struct Command {
 
 pub struct System { priv commands: Vec<Command> }
 
-pub fn System.new(os: std.os.Os) -> System {
-    let commands = if os is .MacOs { macos() } else { linux() }
+pub fn System.new(env: teleskop.Environment) -> System {
+    let mac = env.os is .MacOs
+    let commands = if mac { macos() } else { linux() }
+    // `-t` opens it in the text editor, whatever `.toml` files usually open with.
+    let edit: Vec<str> = if mac { ["open", "-t", env.config_path()] } else { ["xdg-open", env.config_path()] }
+    commands.push(Command { name: "Teleskop Settings", about: "Change the shortcut and more", action: .Run(move edit) })
     commands.push(Command { name: "Refresh Teleskop", about: "Look for new apps and files now", action: .Refresh })
     commands.push(Command { name: "Quit Teleskop", about: "Stop it until you start it again", action: .Quit })
     System { commands: move commands }

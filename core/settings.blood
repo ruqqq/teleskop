@@ -1,0 +1,70 @@
+/// Looks after the settings file: writes the first one, and notices when it changes. What the
+/// settings mean is in `config.blood`.
+namespace teleskop
+
+/// Everything is commented out, so the defaults stay in charge until the user changes a line.
+priv const FIRST_SETTINGS: str = """
+    # Settings for Teleskop. Remove the # in front of a line to change it.
+
+    # ctrl, alt (Option), shift and cmd, then a letter, a digit, space, tab, return or f1-f12.
+    # hotkey = "alt+space"
+
+    # Where to look for files and folders.
+    # folders = ["~"]
+
+    # Folder names to leave out, wherever they are. This replaces the built-in list.
+    # skip = ["node_modules", "__pycache__", "site-packages", "target", "venv", "Library"]
+
+    # {} becomes what you typed.
+    # web_search = "https://duckduckgo.com/?q={}"
+
+    # Set to false if you'd rather have things jump than glide.
+    # animations = true
+
+    """
+
+/// Makes sure there is a file for "Teleskop Settings" to open.
+pub fn write_first_settings(path: str) needs { std.sys.Fs } {
+    // Without the file everything still works, so a failure is not worth an error.
+    let _ = (try {
+        if std.sys.Fs.exists(path)? { return }
+        make_private_folder(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(FIRST_SETTINGS))?
+    }).ok()
+}
+
+/// Remembers what the file said the last time.
+pub struct SettingsWatch {
+    priv path: str
+    priv seen: str
+}
+
+@derive(Eq, Show)
+pub enum SettingsNews {
+    Same
+    Changed
+    /// The file changed but can't be used. `words` tell the user why.
+    Mistake { words: str }
+}
+
+pub fn SettingsWatch.start(path: str) -> SettingsWatch needs { std.sys.Fs } {
+    SettingsWatch { path: path.clone(), seen: read_or_empty(path) }
+}
+
+/// Reads the file again. It is tiny, so doing this every second costs next to nothing.
+pub fn SettingsWatch.look(mut w: SettingsWatch, env: Environment) -> SettingsNews needs { std.sys.Fs } {
+    let text = read_or_empty(w.path)
+    if text == w.seen { return .Same }
+    w.seen = text.clone()
+    let config = Config.parse(text, env.home, env.os) catch {
+        e => return .Mistake("config.toml has a mistake on line ${e.line}, so nothing changed")
+    }
+    // Better to keep the old shortcut than to be left without one.
+    if Hotkey.parse(config.hotkey) is .None {
+        return .Mistake("'${config.hotkey}' is not a shortcut I know, so nothing changed")
+    }
+    .Changed
+}
+
+/// No file means the same as an empty one: the defaults.
+priv fn read_or_empty(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
