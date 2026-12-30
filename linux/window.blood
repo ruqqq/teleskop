@@ -1,0 +1,153 @@
+/// The window itself: made once at start, then shown and hidden. Showing it again takes a few
+/// milliseconds, because everything is ready.
+///
+/// It is a window that the desktop leaves alone ("override redirect"): no title bar, no animation
+/// and no place in the task switcher. The price is that it has to ask for the keyboard itself.
+namespace teleskop_linux
+
+pub struct Window {
+    pub id: u64
+    pub visible: bool = false
+    /// Whether every key and click now comes here. See `grab_input`.
+    pub has_input: bool = false
+    /// Whether the desktop blends see-through windows. Known once the window has been shown.
+    pub see_through: bool = true
+    priv d: Display
+    priv root: u64
+    priv surface: Surface
+    priv scale: f64
+    priv input: Option<InputContext>
+    /// Where the mouse was when the window opened. It selects a row only after it moves.
+    priv resting_mouse: Option<(i32, i32)> = .None
+}
+
+/// How far down the screen the window is, as a part of the screen's height.
+priv const FROM_TOP: f64 = 0.2
+
+pub fn Window.open(d: Display) -> Option<Window> needs { X11, Cairo } {
+    let root = X11.root_window(d)
+    let info = VisualInfo {
+        visual: 0, visual_id: 0, screen: 0, depth: 0, class: 0, red: 0, green: 0, blue: 0
+        colormap_size: 0, bits_per_rgb: 0
+    }
+    // 32 bits per pixel: the usual 24 for colour, and 8 for how see-through it is.
+    if X11.match_visual(d, X11.default_screen(d), 32, TRUE_COLOR, mut info) == 0 { return .None }
+    let looks = WindowAttributes {
+        event_mask: WANT_KEYS | WANT_KEY_RELEASES | WANT_BUTTONS | WANT_MOTION | WANT_EXPOSE
+        override_redirect: 1
+        colormap: X11.create_colormap(d, root, info.visual, 0)
+    }
+    let set = SET_BACKGROUND | SET_BORDER | SET_OVERRIDE_REDIRECT | SET_EVENTS | SET_COLORMAP
+    let scale = X11.dpi(d) / 96.0
+    let (w, h) = (pixels(window_width(), scale), pixels(window_height(), scale))
+    let id = X11.create_window(d, root, 0, 0, w, h, 0, 32, 1, info.visual, set, mut looks)
+    let _ = X11.set_title(d, id, c"Teleskop")
+    .Some(Window {
+        id, d, root, scale
+        surface: Cairo.window_surface(d, id, info.visual, w.to_i32(), h.to_i32())
+        input: open_input(d, id)
+    })
+}
+
+priv fn pixels(points: f64, scale: f64) -> u32 { std.f64.ceil(points * scale).to_u32() }
+
+/// Asks for the desktop's input method, so that accents and languages such as Japanese work. The
+/// plain keyboard still works if there is none.
+priv fn open_input(d: Display, id: u64) -> Option<InputContext> needs { X11 } {
+    let language_and_letters: i32 = 0
+    let _ = X11.set_locale(language_and_letters, c"")
+    let _ = X11.set_locale_modifiers(c"")
+    let method = X11.open_input_method(d, 0, 0, 0) ?? return .None
+    let no_extra_windows: u64 = 0x0408
+    X11.create_input_context(method, c"inputStyle", no_extra_windows, c"clientWindow", id, c"focusWindow", id, 0)
+}
+
+/// Opens the window on the screen that has the mouse.
+pub fn Window.show(mut w: Window) needs { X11 } {
+    let (x, y) = w.mouse()
+    w.resting_mouse = .Some((x, y))
+    w.see_through = X11.selection_owner(w.d, X11.atom(w.d, c"_NET_WM_CM_S0", 0)) != 0
+
+    let area = [0i32, 0, 1280, 720]
+    let _ = X11.monitor_at(w.d, w.root, x, y, mut area)
+    let cut = w.cut() * 2.0
+    let (width, height) = (pixels(window_width() - cut, w.scale), pixels(window_height() - cut, w.scale))
+    let left = area[0] + (area[2] - width.to_i32()) / 2
+    // Near the top, but never so low that the end of the list is off the screen.
+    let lowest = std.num.max(area[3] - height.to_i32(), 0)
+    let top = area[1] + std.num.min((area[3].to_f64() * FROM_TOP).to_i32(), lowest)
+    let _ = X11.place(w.d, w.id, left, top, width, height)
+    let _ = X11.show_on_top(w.d, w.id)
+    if w.input is .Some(input) { X11.focus_input_context(input) }
+    w.visible = true
+    w.grab_input()
+}
+
+priv fn Window.mouse(w: Window) -> (i32, i32) needs { X11 } {
+    let (root, child): (u64, u64) = (0, 0)
+    let (root_x, root_y, x, y): (i32, i32, i32, i32) = (0, 0, 0, 0)
+    let buttons: u32 = 0
+    let _ = X11.pointer(w.d, w.root, mut root, mut child, mut root_x, mut root_y, mut x, mut y, mut buttons)
+    (root_x, root_y)
+}
+
+/// Without blending there is no shadow, so the room for it is left out of the window.
+priv fn Window.cut(w: Window) -> f64 { if w.see_through { 0.0 } else { MARGIN } }
+
+/// Sends all keys and clicks to this window until it hides, which is how it notices a click
+/// elsewhere. Another program may hold them for a moment, for example the desktop while its own
+/// shortcut is still pressed, so call this again until `has_input` is set.
+pub fn Window.grab_input(mut w: Window) needs { X11 } {
+    let mouse = (WANT_BUTTONS | WANT_MOTION).to_u32()
+    let keys_taken = X11.grab_keyboard(w.d, w.id, 0, GRAB_ASYNC, GRAB_ASYNC, 0) == 0
+    let mouse_taken = X11.grab_pointer(w.d, w.id, 0, mouse, GRAB_ASYNC, GRAB_ASYNC, 0, 0, 0) == 0
+    w.has_input = keys_taken && mouse_taken
+}
+
+pub fn Window.hide(mut w: Window) needs { X11 } {
+    let _ = X11.ungrab_keyboard(w.d, 0)
+    let _ = X11.ungrab_pointer(w.d, 0)
+    let _ = X11.hide(w.d, w.id)
+    let _ = X11.flush(w.d)
+    w.visible = false
+    w.has_input = false
+}
+
+pub fn Window.draw(w: Window, l: teleskop.Launcher, caret: u64, motion: teleskop.Motion) needs { X11, Cairo } {
+    let view = View { caret, motion, see_through: w.see_through }
+    Canvas.draw_on(w.surface, w.scale, w.cut()) { c => draw(c, l, view) }
+    let _ = X11.flush(w.d)
+}
+
+/// What the mouse event is over.
+pub fn Window.spot(w: Window, e: Event) -> Spot {
+    spot_at(e.x.to_f64() / w.scale + w.cut(), e.y.to_f64() / w.scale + w.cut())
+}
+
+/// `false` for the movement events that arrive although the mouse is where it was, for example
+/// because the window opened under it.
+pub fn Window.mouse_moved(mut w: Window, e: Event) -> bool {
+    if w.resting_mouse == .Some((e.x_root, e.y_root)) { return false }
+    w.resting_mouse = .None
+    true
+}
+
+/// The key that was pressed and the text it makes.
+pub fn Window.read_key(w: Window, mut e: Event) -> Key needs { X11 } {
+    let bytes = [0u8; 256]
+    let sym: u64 = 0
+    let status: i32 = 0
+    let size = bytes.len().to_i32()
+    let count = match w.input {
+        .Some(input) => X11.lookup_text(input, mut e, mut bytes, size, mut sym, mut status)
+        .None => X11.lookup_ascii(mut e, mut bytes, size, mut sym, 0)
+    }
+    // More than fits is reported as the size it would need. No key press makes that much text.
+    let used = if count > 0 && count <= size { count.to_u64() } else { 0 }
+    Key {
+        sym
+        ctrl: e.state & CONTROL != 0
+        alt: e.state & (ALT | SUPER) != 0
+        text: std.text.from_utf8_lossy(bytes[..used])
+    }
+}

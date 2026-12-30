@@ -1,0 +1,17 @@
+namespace teleskop
+
+test "shortcuts are read in any case, with spaces or without" {
+    assert Hotkey.parse("Alt+Space") == .Some(Hotkey { alt: true, key: "space" })
+    assert Hotkey.parse("ctrl + shift + K") == .Some(Hotkey { ctrl: true, shift: true, key: "k" })
+    assert Hotkey.parse("cmd+f12") == .Some(Hotkey { super: true, key: "f12" })
+}
+
+test "shortcuts that could not work are refused" {
+    for text in ["", "alt", "space", "shift+a", "alt+space+b", "alt+f13", "alt+banana", "alt+é"] {
+        assert Hotkey.parse(text) is .None
+    }
+}
+
+test "a shortcut can be shown to the user" {
+    assert Hotkey { ctrl: true, alt: true, key: "space" }.label() == "Ctrl+Alt+Space"
+}

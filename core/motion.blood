@@ -1,0 +1,42 @@
+/// Small movements that make the list feel solid: the highlight glides between rows and the list
+/// scrolls smoothly. Both windows step this once per frame and draw from it.
+namespace teleskop
+
+/// How quickly things settle. After this long about two thirds of the way is done, so a move of
+/// one row is over in roughly a tenth of a second: visible, but never something to wait for.
+priv const SETTLE_NS: f64 = 22_000_000.0
+
+/// Closer than this, in rows, counts as arrived.
+priv const CLOSE_ENOUGH: f64 = 0.01
+
+/// Positions in rows. `2.5` is halfway between the third row and the fourth.
+@derive(Copy)
+pub struct Motion {
+    /// Where the highlight is, counting from the first of all results.
+    pub selected: f64 = 0.0
+    /// Which row is at the top of the list.
+    pub first: f64 = 0.0
+}
+
+/// Goes straight to where things belong. For new results, where gliding would only confuse.
+pub fn Motion.jump(mut m: Motion, l: Launcher) {
+    m.selected = l.selected.to_f64()
+    m.first = l.first.to_f64()
+}
+
+/// Moves on by `elapsed_ns`. Returns whether there is still some way to go.
+pub fn Motion.step(mut m: Motion, l: Launcher, elapsed_ns: u64) -> bool {
+    let part = 1.0 - std.f64.exp(-elapsed_ns.to_f64() / SETTLE_NS)
+    m.selected = approach(m.selected, l.selected.to_f64(), part)
+    m.first = approach(m.first, l.first.to_f64(), part)
+    m.is_moving(l)
+}
+
+pub fn Motion.is_moving(m: Motion, l: Launcher) -> bool {
+    m.selected != l.selected.to_f64() || m.first != l.first.to_f64()
+}
+
+priv fn approach(from: f64, to: f64, part: f64) -> f64 {
+    let next = from + (to - from) * part
+    if std.f64.abs(to - next) < CLOSE_ENOUGH { to } else { next }
+}

@@ -1,0 +1,182 @@
+/// Draws a `Launcher`. This is the whole look of the Linux window; colours and sizes come from
+/// `core/theme.blood`.
+namespace teleskop_linux
+
+/// Room around the panel for its shadow.
+pub const MARGIN: f64 = 28.0
+
+pub fn window_width() -> f64 { teleskop.WIDTH + MARGIN * 2.0 }
+
+pub fn window_height() -> f64 { teleskop.panel_height() + MARGIN * 2.0 }
+
+priv fn panel() -> Rect { Rect { x: MARGIN, y: MARGIN, w: teleskop.WIDTH, h: teleskop.panel_height() } }
+
+/// The part of the panel with the rows, between the search field and the footer.
+priv fn list() -> Rect {
+    let p = panel()
+    Rect { y: p.y + teleskop.SEARCH_HEIGHT + 1.0, h: teleskop.list_height() - 1.0, ..p }
+}
+
+/// Where row `at` is, counting from the top of the list. While scrolling, `at` is a fraction.
+priv fn row_rect(at: f64) -> Rect {
+    let p = panel()
+    let top = p.y + teleskop.SEARCH_HEIGHT + teleskop.LIST_PADDING
+    Rect {
+        x: p.x + teleskop.LIST_PADDING
+        y: top + at * teleskop.ROW_HEIGHT
+        w: p.w - teleskop.LIST_PADDING * 2.0
+        h: teleskop.ROW_HEIGHT
+    }
+}
+
+/// What is under the mouse.
+@derive(Copy, Eq, Show)
+pub enum Spot { Outside, Panel, Row { at: u64 } }
+
+pub fn spot_at(x: f64, y: f64) -> Spot {
+    if !panel().contains(x, y) { return .Outside }
+    for at in 0..teleskop.VISIBLE_ROWS {
+        if row_rect(at.to_f64()).contains(x, y) { return .Row(at) }
+    }
+    .Panel
+}
+
+/// What `draw` needs to know besides the launcher itself.
+@derive(Copy)
+pub struct View {
+    /// How many bytes of the text are before the caret.
+    pub caret: u64
+    pub motion: teleskop.Motion = teleskop.Motion {}
+    /// `false` on the rare desktops that can't blend windows, where a shadow would be a black frame.
+    pub see_through: bool = true
+}
+
+pub fn draw(c: Canvas, l: teleskop.Launcher, view: View) needs { Cairo } {
+    let p = panel()
+    if view.see_through { c.draw_shadow(p) } else { c.fill(p.grown(MARGIN), 0.0, teleskop.PANEL) }
+    c.fill(p, teleskop.RADIUS, teleskop.PANEL)
+    c.border(p, teleskop.RADIUS, teleskop.EDGE)
+    c.draw_search(l, view.caret)
+    c.draw_line(p.y + teleskop.SEARCH_HEIGHT)
+    c.clipped(list()) { c.draw_list(l, view.motion) }
+    c.draw_footer(l)
+}
+
+priv fn Canvas.draw_list(c: Canvas, l: teleskop.Launcher, m: teleskop.Motion) needs { Cairo } {
+    if l.items.is_empty() {
+        let _ = c.text("Nothing found", list(), Type { size: 14.0 }, teleskop.MUTED, .Center)
+        return
+    }
+    c.fill(row_rect(m.selected - m.first), 9.0, teleskop.SELECTED)
+    // One more than fits, because while scrolling there is part of a row at each end.
+    let top = m.first.to_u64()
+    for row in top..std.num.min(top + teleskop.VISIBLE_ROWS + 1, l.items.len()) {
+        c.draw_row(row_rect(row.to_f64() - m.first), l.items[row])
+    }
+    c.draw_scrollbar(l, m)
+}
+
+/// A thin bar that shows how far down a long list you are.
+priv fn Canvas.draw_scrollbar(c: Canvas, l: teleskop.Launcher, m: teleskop.Motion) needs { Cairo } {
+    if l.items.len() <= teleskop.VISIBLE_ROWS { return }
+    let track = list().grown(-teleskop.LIST_PADDING)
+    let all = l.items.len().to_f64()
+    c.fill(
+        Rect {
+            x: track.x + track.w + 2.5
+            y: track.y + track.h * m.first / all
+            w: 3.0
+            h: track.h * teleskop.VISIBLE_ROWS.to_f64() / all
+        }
+        1.5, teleskop.EDGE
+    )
+}
+
+/// Many faint boxes on top of each other, each a little smaller, add up to a soft edge.
+priv fn Canvas.draw_shadow(c: Canvas, p: Rect) needs { Cairo } {
+    let black = teleskop.Rgb { r: 0, g: 0, b: 0 }
+    for step in 0..12u64 {
+        let spread = 22.0 - step.to_f64() * 2.0
+        let below = Rect { y: p.y + 6.0, ..p }
+        c.fill(below.grown(spread), teleskop.RADIUS + spread, black, 0.028)
+    }
+}
+
+/// A thin line across the panel.
+priv fn Canvas.draw_line(c: Canvas, y: f64) needs { Cairo } {
+    let p = panel()
+    c.fill(Rect { x: p.x + 1.0, y, w: p.w - 2.0, h: 1.0 }, 0.0, teleskop.LINE)
+}
+
+priv fn Canvas.draw_search(c: Canvas, l: teleskop.Launcher, caret: u64) needs { Cairo } {
+    let p = panel()
+    let style = Type { size: 20.0 }
+    let space = Rect { x: p.x + 22.0, y: p.y, w: p.w - 44.0, h: teleskop.SEARCH_HEIGHT }
+    if l.text.is_empty() {
+        let _ = c.text(teleskop.PLACEHOLDER, Rect { x: space.x + 5.0, ..space }, style, teleskop.MUTED)
+    } else {
+        let _ = c.text(l.text, space, style, teleskop.TEXT)
+    }
+    let x = space.x + std.num.min(c.width(l.text[..caret].clone(), style), space.w)
+    c.fill(Rect { x, y: p.y + 18.0, w: 2.0, h: teleskop.SEARCH_HEIGHT - 36.0 }, 1.0, teleskop.ACCENT)
+}
+
+priv fn Canvas.draw_row(c: Canvas, r: Rect, item: teleskop.Item) needs { Cairo } {
+    let tile = Rect { x: r.x + 12.0, y: r.y + (r.h - 28.0) / 2.0, w: 28.0, h: 28.0 }
+    let badge = item.badge()
+    c.fill(tile, 7.0, item.kind.color())
+    let _ = c.text(badge, tile, Type { size: badge_size(badge), bold: true }, teleskop.TEXT, .Center)
+
+    let left = tile.x + tile.w + 12.0
+    let right = r.x + r.w - 12.0
+    let space = Rect { x: left, y: r.y, w: right - left, h: r.h }
+    let label = c.text(item.kind.label(), space, Type { size: 12.0 }, teleskop.MUTED, .Right)
+    space.w -= label + 16.0
+
+    let title = c.text(item.title, space, Type { size: 15.0 }, teleskop.TEXT)
+    let rest = space.w - title - 10.0
+    // Less than this shows only "…".
+    if rest > 40.0 {
+        let _ = c.text(item.subtitle, Rect { x: left + title + 10.0, w: rest, ..space }, Type { size: 13.0 }, teleskop.MUTED)
+    }
+}
+
+/// Longer endings, such as `JSON`, need smaller letters to fit the tile.
+priv fn badge_size(badge: str) -> f64 {
+    match badge.len() {
+        1 | 2 => 14.0
+        3 => 10.5
+        _ => 8.5
+    }
+}
+
+priv fn Canvas.draw_footer(c: Canvas, l: teleskop.Launcher) needs { Cairo } {
+    let p = panel()
+    let top = p.y + p.h - teleskop.FOOTER_HEIGHT
+    c.draw_line(top)
+    let space = Rect { x: p.x + 22.0, y: top, w: p.w - 44.0, h: teleskop.FOOTER_HEIGHT }
+    let small = Type { size: 12.0 }
+    if l.notice.is_empty() {
+        let _ = c.text("Teleskop", space, small, teleskop.MUTED)
+    } else {
+        // Hints would leave no room for it, and matter less at this moment.
+        let _ = c.text(l.notice, space, small, teleskop.ACCENT)
+        return
+    }
+    // From right to left, so that the main action always stays in the corner.
+    space.w -= c.draw_hint(space, "Enter", l.primary_label())
+    let alternative = l.alternative_label()
+    if !alternative.is_empty() { let _ = c.draw_hint(space, "Ctrl Enter", alternative) }
+}
+
+/// Draws words and the key for them against the right edge of `space`. Returns the width used.
+priv fn Canvas.draw_hint(c: Canvas, space: Rect, key: str, words: str) -> f64 needs { Cairo } {
+    if words.is_empty() { return 0.0 }
+    let small = Type { size: 12.0 }
+    let key_width = c.width(key, small) + 14.0
+    let cap = Rect { x: space.x + space.w - key_width, y: space.y + (space.h - 22.0) / 2.0, w: key_width, h: 22.0 }
+    c.fill(cap, 5.0, teleskop.SELECTED)
+    let _ = c.text(key, cap, small, teleskop.TEXT, .Center)
+    let used = c.text(words, Rect { w: space.w - key_width - 8.0, ..space }, small, teleskop.TEXT, .Right)
+    key_width + 8.0 + used + 20.0
+}

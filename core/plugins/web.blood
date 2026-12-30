@@ -1,0 +1,24 @@
+/// Offers to search the web, for when nothing on this computer matches.
+///
+/// This is the smallest plugin that uses a setting. Copy it to start your own.
+namespace teleskop.web
+
+pub struct Web {
+    /// A web address in which `{}` stands for the text typed.
+    pub address: str
+}
+
+impl teleskop.Plugin for Web {
+    fn search(p: Web, mut s: teleskop.Search) {
+        if s.text.is_empty() { return }
+        let query = ""
+        std.url.encode_component(mut query, s.text)
+        s.add(teleskop.Item {
+            title: "Search the web for “${s.text}”"
+            kind: .Web
+            // Below everything else, always.
+            score: std.i64.MIN
+            action: .Open(p.address.replace("{}", query))
+        })
+    }
+}

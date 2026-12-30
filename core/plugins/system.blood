@@ -1,0 +1,56 @@
+/// Commands for the computer (lock, sleep, restart) and for Teleskop itself.
+namespace teleskop.system
+
+pub struct Command {
+    name: str
+    about: str
+    action: teleskop.Action
+    ask_first: bool = false
+}
+
+pub struct System { priv commands: Vec<Command> }
+
+pub fn System.new(os: std.os.Os) -> System {
+    let commands = if os is .MacOs { macos() } else { linux() }
+    commands.push(Command { name: "Refresh Teleskop", about: "Look for new apps and files now", action: .Refresh })
+    commands.push(Command { name: "Quit Teleskop", about: "Stop it until you start it again", action: .Quit })
+    System { commands: move commands }
+}
+
+impl teleskop.Plugin for System {
+    fn search(p: System, mut s: teleskop.Search) {
+        if s.text.is_empty() { return }
+        for c in p.commands {
+            let score = s.score(c.name) ?? continue
+            s.add(teleskop.Item {
+                title: c.name.clone()
+                subtitle: c.about.clone()
+                kind: .Command
+                score
+                action: c.action.clone()
+                ask_first: c.ask_first
+            })
+        }
+    }
+}
+
+priv fn linux() -> Vec<Command> {
+    [
+        Command { name: "Lock Screen", about: "Ask for the password", action: .Run(["loginctl", "lock-session"]) }
+        Command { name: "Sleep", about: "Suspend this computer", action: .Run(["systemctl", "suspend"]) }
+        Command { name: "Restart", about: "Restart this computer", action: .Run(["systemctl", "reboot"]), ask_first: true }
+        Command { name: "Shut Down", about: "Turn off this computer", action: .Run(["systemctl", "poweroff"]), ask_first: true }
+    ]
+}
+
+priv fn macos() -> Vec<Command> {
+    // Asked this way, apps with unsaved work can object first.
+    let restart = "tell application \"System Events\" to restart"
+    let shut_down = "tell application \"System Events\" to shut down"
+    [
+        Command { name: "Lock Screen", about: "Turn off the display", action: .Run(["pmset", "displaysleepnow"]) }
+        Command { name: "Sleep", about: "Suspend this Mac", action: .Run(["pmset", "sleepnow"]) }
+        Command { name: "Restart", about: "Restart this Mac", action: .Run(["osascript", "-e", restart]), ask_first: true }
+        Command { name: "Shut Down", about: "Turn off this Mac", action: .Run(["osascript", "-e", shut_down]), ask_first: true }
+    ]
+}

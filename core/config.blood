@@ -1,0 +1,66 @@
+/// Settings from `~/.config/teleskop/config.toml`. Every setting has a default, so the file is
+/// optional. `config.example.toml` in the project root lists them all.
+namespace teleskop
+
+pub struct Config {
+    /// The global shortcut, such as `alt+space`. See `hotkey.blood` for the names.
+    pub hotkey: str
+    /// Folders to search for files.
+    pub folders: Vec<str>
+    /// Folder names never looked into, wherever they are.
+    pub skip: Vec<str>
+    /// A web search address. `{}` becomes the text typed.
+    pub web_search: str
+    /// Whether the highlight and the list glide. `false` makes them jump.
+    pub animations: bool
+}
+
+pub fn Config.default(home: str, os: std.os.Os) -> Config {
+    let skip: Vec<str> = ["node_modules", "__pycache__", "site-packages", "target", "venv"]
+    if os is .MacOs { skip.push("Library") }
+    Config {
+        hotkey: "alt+space"
+        folders: [home.clone()]
+        skip: move skip
+        web_search: "https://duckduckgo.com/?q={}"
+        animations: true
+    }
+}
+
+/// Reads the file at `path`. A mistake in it is reported and the defaults are used, because a
+/// launcher that refuses to start is worse than one with the wrong shortcut.
+pub fn Config.load(path: str, home: str, os: std.os.Os) -> Config needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(path) ?? return Config.default(home, os)
+    Config.parse(text, home, os) catch {
+        e => {
+            std.sys.Stdio.eprintln("teleskop: $path line ${e.line}: ${e.msg}. Using the default settings.")
+            Config.default(home, os)
+        }
+    }
+}
+
+pub fn Config.parse(text: str, home: str, os: std.os.Os) -> Config fails { toml.Error } {
+    let doc = toml.parse(text)?
+    let c = Config.default(home, os)
+    if doc.get_str("hotkey") is .Some(v) { c.hotkey = v }
+    if doc.get_str("web_search") is .Some(v) { c.web_search = v }
+    if doc.get_bool("animations") is .Some(v) { c.animations = v }
+    if strings(doc, "skip") is .Some(v) { c.skip = v }
+    if strings(doc, "folders") is .Some(v) {
+        c.folders = v.map { f => expand_home(f, home) }
+    }
+    c
+}
+
+priv fn strings(doc: toml.Value, key: str) -> Option<Vec<str>> {
+    let list = doc.get_array(key) ?? return .None
+    let out: Vec<str> = []
+    for v in list { if v is .Str(text) { out.push(text.clone()) } }
+    .Some(out)
+}
+
+/// `~/Music` as `/home/me/Music`.
+priv fn expand_home(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { "$home${path[1..]}" } else { path.clone() }
+}

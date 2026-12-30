@@ -1,0 +1,34 @@
+namespace teleskop.apps
+
+test "a desktop file gives the name and keywords" {
+    let text = "# comment\n[Desktop Entry]\nType=Application\nName=Firefox\nName[de]=Feuerfuchs\nKeywords=Internet;WWW;Browser;\n\n[Desktop Action new-window]\nName=New Window\n"
+    let .Some(app) = parse_desktop_entry(text, "/x.desktop") else { fail std.NotFound {} }
+    assert app.name == "Firefox"
+    assert app.path == "/x.desktop"
+    assert app.keywords == "Internet;WWW;Browser;"
+}
+
+test "entries that menus leave out are left out" {
+    assert parse_desktop_entry("[Desktop Entry]\nType=Application\nName=X\nNoDisplay=true\n", "/x") is .None
+    assert parse_desktop_entry("[Desktop Entry]\nType=Link\nName=X\n", "/x") is .None
+    assert parse_desktop_entry("not a desktop file", "/x") is .None
+}
+
+test "keywords find an app, but a name counts for more" {
+    let apps = Apps.from_list([
+        App { name: "Firefox", path: "/f", keywords: "Internet;Browser;" }
+        App { name: "Browser Tools", path: "/b" }
+    ])
+    let s = teleskop.Search.new("brow")
+    apps.search(mut s)
+    assert s.finish().map { i => i.title.clone() } == ["Browser Tools", "Firefox"]
+}
+
+test "macOS bundles are found one folder down" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Applications/Safari.app/Contents")?
+        std.sys.Fs.make_dir_all("/Applications/Utilities/Terminal.app")?
+        let names = scan_macos("/Users/me").map { a => a.name.clone() }
+        assert names == ["Safari", "Terminal", "Finder"]
+    }
+}

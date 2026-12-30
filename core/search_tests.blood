@@ -1,0 +1,28 @@
+namespace teleskop
+
+priv fn row(title: str, score: i64) -> Item { Item { title: title.clone(), kind: .App, score, action: .Quit } }
+
+test "letters may be spread out, but not out of order" {
+    let s = Search.new(" ffx ")
+    assert s.score("Firefox").is_some()
+    assert s.score("xff") is .None
+}
+
+test "an exact name beats a longer one" {
+    let s = Search.new("files")
+    assert (s.score("Files") ?? 0) > (s.score("Files Backup") ?? 0)
+}
+
+test "the best rows come first, and shorter titles win ties" {
+    let s = Search.new("t")
+    s.add(row("long title", 5))
+    s.add(row("top", 9))
+    s.add(row("short", 5))
+    assert s.finish().map { i => i.title.clone() } == ["top", "short", "long title"]
+}
+
+test "with nothing typed, ties are in alphabetical order" {
+    let s = Search.new("")
+    for title in ["Vim", "Files", "Text Editor"] { s.add(row(title, 0)) }
+    assert s.finish().map { i => i.title.clone() } == ["Files", "Text Editor", "Vim"]
+}

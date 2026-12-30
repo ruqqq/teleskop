@@ -1,0 +1,189 @@
+/// Every file and folder name under the user's folders, held in memory so that a search never
+/// touches the disk.
+///
+/// Half a million names have to be checked between two key presses, so this trades a little
+/// tidiness for speed: rows are columns of plain numbers instead of a `Vec` of structs with
+/// strings inside. A row stores only its own name and the row number of its folder; full paths
+/// are put together for the few rows that are shown.
+namespace teleskop
+
+pub struct FileIndex {
+    /// All names, end to end. Row `i` is `names[ends[i - 1]..ends[i]]`. The first rows are the
+    /// configured folders, and their "name" is a full path.
+    priv names: std.bytes.Bytes
+    priv ends: Vec<u32>
+    /// The row of the folder each row is in. A folder always comes before what it holds.
+    priv parents: Vec<u32>
+    /// Which letters and digits a name has, as bits. See `letters`.
+    priv masks: Vec<u64>
+    priv folders: Vec<bool>
+}
+
+/// The parent of a configured folder: nothing.
+priv const NO_PARENT: u32 = 0xffff_ffff
+
+/// Stops an endless or enormous disk from using up all memory.
+priv const MAX_ROWS: u64 = 4_000_000
+
+pub fn FileIndex.empty() -> FileIndex {
+    FileIndex { names: std.bytes.Bytes.new(), ends: [], parents: [], masks: [], folders: [] }
+}
+
+pub fn FileIndex.len(ix: FileIndex) -> u64 { ix.ends.len() }
+
+// ---- Building ----
+
+/// Walks `roots` and everything in them, one level at a time. Leaves out hidden names, the
+/// folder names in `skip`, and folders that can't be read.
+pub fn FileIndex.scan(roots: Vec<str>, skip: Vec<str>) -> FileIndex needs { std.sys.Fs } {
+    let ix = FileIndex.empty()
+    for root in roots { ix.push(root, NO_PARENT, true) }
+    // The index is its own to-do list: rows found while looking at row `at` land behind it.
+    let at: u64 = 0
+    while at < ix.len() && ix.len() < MAX_ROWS {
+        if ix.folders[at] && !is_bundle(ix.name(at)) {
+            let entries = std.sys.Fs.list(ix.path(at)) ?? []
+            for e in entries {
+                if e.name.starts_with(".") { continue }
+                let folder = e.kind is .Dir
+                if folder && skip.contains(e.name) { continue }
+                ix.push(e.name, at.to_u32(), folder)
+            }
+        }
+        at += 1
+    }
+    ix
+}
+
+/// macOS shows these folders as if they were single files.
+priv fn is_bundle(name: [u8]) -> bool {
+    name.ends_with(".app") || name.ends_with(".photoslibrary") || name.ends_with(".xcodeproj")
+}
+
+priv fn FileIndex.push(mut ix: FileIndex, name: str, parent: u32, folder: bool) {
+    ix.names.push_str(name)
+    ix.ends.push(ix.names.len().to_u32())
+    ix.parents.push(parent)
+    ix.masks.push(letters(name))
+    ix.folders.push(folder)
+}
+
+// ---- Reading rows ----
+
+priv fn FileIndex.name(ix: FileIndex, row: u64) -> [u8] from ix {
+    let start = if row == 0 { 0u64 } else { ix.ends[row - 1].to_u64() }
+    ix.names.view_range(start, ix.ends[row].to_u64())
+}
+
+pub fn FileIndex.is_folder(ix: FileIndex, row: u64) -> bool { ix.folders[row] }
+
+pub fn FileIndex.name_text(ix: FileIndex, row: u64) -> str { std.text.from_utf8_lossy(ix.name(row)) }
+
+pub fn FileIndex.path(ix: FileIndex, row: u64) -> str {
+    let parts: Vec<str> = [ix.name_text(row)]
+    let parent = ix.parents[row]
+    while parent != NO_PARENT {
+        parts.push(ix.name_text(parent.to_u64()))
+        parent = ix.parents[parent.to_u64()]
+    }
+    parts.reverse()
+    std.text.join(parts, "/")
+}
+
+// ---- Searching ----
+
+/// Points lost for each folder a row is inside, so `~/Documents` beats one buried in a project.
+priv const DEPTH_COST: i64 = 4
+
+/// Deeper than this makes no further difference.
+priv const MAX_DEPTH: u8 = 10
+
+@derive(Copy)
+pub struct FileHit { pub row: u64, pub score: i64 }
+
+/// The best `limit` rows for `text`, best first.
+///
+/// Each word must match the row's own name or a folder it is in, and at least one must match the
+/// name itself: "tele core" finds `teleskop/core`, but not everything inside it.
+pub fn FileIndex.search(ix: FileIndex, text: str, limit: u64) -> Vec<FileHit> {
+    let words = text.split(" ").filter { w => !w.is_empty() }
+    if words.is_empty() || words.len() > 8 { return [] }
+    let word_masks = words.map { w => letters(w) }
+    let all_words: u8 = ((1u32 << words.len().to_u32()) - 1).to_u8()
+
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let best = TopHits.new(limit)
+    // For each row, one bit per word matched by its name or by a folder above it. Folders come
+    // first, so a row can always look up its parent's answer.
+    let matched: Vec<u8> = Vec.filled(ix.len(), 0)
+    let depths: Vec<u8> = Vec.filled(ix.len(), 0)
+    for row in 0..ix.len() {
+        let parent = ix.parents[row]
+        let above: u8 = 0
+        if parent != NO_PARENT {
+            above = matched[parent.to_u64()]
+            depths[row] = std.num.min(depths[parent.to_u64()], MAX_DEPTH - 1) + 1
+        }
+        let own: u8 = 0
+        let score: i64 = 0
+        // The configured folders match nothing: their name is a whole path.
+        if parent != NO_PARENT {
+            for i in 0..words.len() {
+                // Most names lack some letter of the word. This check skips them cheaply.
+                if (word_masks[i] & ix.masks[row]) != word_masks[i] { continue }
+                if matcher.score_only(words[i], ix.name(row)) is .Some(points) && is_close(words[i], points) {
+                    own |= (1u32 << i.to_u32()).to_u8()
+                    score += points
+                }
+            }
+        }
+        matched[row] = above | own
+        if own != 0 && matched[row] == all_words {
+            best.offer(FileHit { row, score: score - depths[row].to_i64() * DEPTH_COST })
+        }
+    }
+    best.hits
+}
+
+/// Among this many names, a long word can be found by accident with its letters spread out.
+/// Letters side by side score 28 each and scattered ones about 18, so this asks for mostly
+/// side by side. Short words are let through, since people abbreviate.
+priv fn is_close(word: str, points: i64) -> bool {
+    word.len() < 4 || points >= word.len().to_i64() * 23
+}
+
+/// One bit for each letter (any case) and digit in `text`; everything else shares one bit.
+pub fn letters(text: [u8]) -> u64 {
+    let mask: u64 = 0
+    for b in text {
+        let bit: u8 = match std.text.ascii_lower(b) {
+            c if c >= 'a' && c <= 'z' => c - 'a'
+            c if c >= '0' && c <= '9' => c - '0' + 26
+            _ => 36
+        }
+        mask |= 1u64 << bit.to_u64()
+    }
+    mask
+}
+
+/// Keeps the `limit` highest scores without sorting everything. Earlier rows, which are nearer
+/// the top of the folder tree, win ties.
+pub struct TopHits { pub hits: Vec<FileHit>, priv limit: u64 }
+
+pub fn TopHits.new(limit: u64) -> TopHits { TopHits { hits: [], limit } }
+
+pub fn TopHits.offer(mut t: TopHits, hit: FileHit) {
+    if t.limit == 0 { return }
+    if t.hits.len() == t.limit {
+        if t.hits[t.limit - 1].score >= hit.score { return }
+        t.hits.truncate(t.limit - 1)
+    }
+    // Add it at the end, then move it up past lower scores.
+    t.hits.push(hit)
+    let at = t.hits.len() - 1
+    while at > 0 && t.hits[at - 1].score < hit.score {
+        t.hits[at] = t.hits[at - 1]
+        at -= 1
+    }
+    t.hits[at] = hit
+}

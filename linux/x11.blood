@@ -1,0 +1,230 @@
+/// The parts of the X11 C library that Teleskop uses, declared so that Blood can call them.
+/// This file only describes C; what is done with it is in `window.blood`.
+///
+/// Reading guide: `@ptr mut x: [T]` is a C `T *` that C fills in, `CStr` is a C string, and a
+/// name after `=` is the C function's own name. The C documentation is in `man XGrabKey` etc.
+namespace teleskop_linux
+
+/// A connection to the X server (C: `Display *`).
+@repr(transparent) @derive(Copy)
+pub struct Display { priv raw: u64 }
+
+/// Input methods turn key presses into text, including accents and Asian languages.
+@repr(transparent) @derive(Copy)
+pub struct InputMethod { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+pub struct InputContext { priv raw: u64 }
+
+/// An event from the server. C has a different struct for each kind of event. The ones for keys,
+/// the mouse buttons and mouse movement start with the same fields, which are named here.
+@repr(C)
+pub struct Event {
+    pub kind: i32
+    pub serial: u64
+    pub sent: i32
+    pub display: u64
+    pub window: u64
+    pub root: u64
+    pub child: u64
+    pub time: u64
+    pub x: i32
+    pub y: i32
+    pub x_root: i32
+    pub y_root: i32
+    pub state: u32
+    /// The key's code or the button's number.
+    pub detail: u32
+    pub same_screen: i32
+    /// C reserves 192 bytes for any event.
+    priv rest: [u64; 12]
+}
+
+pub fn Event.empty() -> Event {
+    Event {
+        kind: 0, serial: 0, sent: 0, display: 0, window: 0, root: 0, child: 0, time: 0, x: 0, y: 0
+        x_root: 0, y_root: 0, state: 0, detail: 0, same_screen: 0, rest: [0u64; 12]
+    }
+}
+
+// Kinds of event.
+pub const KEY_PRESS: i32 = 2
+pub const KEY_RELEASE: i32 = 3
+pub const BUTTON_PRESS: i32 = 4
+pub const MOTION: i32 = 6
+pub const EXPOSE: i32 = 12
+pub const SELECTION_REQUEST: i32 = 30
+pub const SELECTION_NOTIFY: i32 = 31
+
+// Which events a window wants.
+pub const WANT_KEYS: i64 = 1
+pub const WANT_KEY_RELEASES: i64 = 2
+pub const WANT_BUTTONS: i64 = 4
+pub const WANT_MOTION: i64 = 64
+pub const WANT_EXPOSE: i64 = 32768
+
+// Keys held down, as bits in `Event.state`.
+pub const SHIFT: u32 = 1
+pub const CAPS_LOCK: u32 = 2
+pub const CONTROL: u32 = 4
+pub const ALT: u32 = 8
+pub const NUM_LOCK: u32 = 16
+pub const SUPER: u32 = 64
+
+/// Another program asking for the clipboard (C: `XSelectionRequestEvent`).
+@repr(C)
+pub struct PasteRequest {
+    pub kind: i32 = 0
+    pub serial: u64 = 0
+    pub sent: i32 = 0
+    pub display: u64 = 0
+    pub owner: u64 = 0
+    pub requestor: u64 = 0
+    pub selection: u64 = 0
+    pub target: u64 = 0
+    pub property: u64 = 0
+    pub time: u64 = 0
+    priv rest: [u64; 14] = [0u64; 14]
+}
+
+/// The answer to it (C: `XSelectionEvent`).
+@repr(C)
+pub struct PasteAnswer {
+    pub kind: i32 = SELECTION_NOTIFY
+    pub serial: u64 = 0
+    pub sent: i32 = 0
+    pub display: u64 = 0
+    pub requestor: u64
+    pub selection: u64
+    pub target: u64
+    /// Where the text was put, or 0 for "can't do that".
+    pub property: u64
+    pub time: u64
+    priv rest: [u64; 15] = [0u64; 15]
+}
+
+@repr(C) @derive(Copy)
+pub struct VisualInfo {
+    pub visual: u64
+    pub visual_id: u64
+    pub screen: i32
+    pub depth: i32
+    pub class: i32
+    pub red: u64
+    pub green: u64
+    pub blue: u64
+    pub colormap_size: i32
+    pub bits_per_rgb: i32
+}
+
+@repr(C)
+pub struct WindowAttributes {
+    pub background_pixmap: u64 = 0
+    pub background_pixel: u64 = 0
+    pub border_pixmap: u64 = 0
+    pub border_pixel: u64 = 0
+    pub bit_gravity: i32 = 0
+    pub win_gravity: i32 = 0
+    pub backing_store: i32 = 0
+    pub backing_planes: u64 = 0
+    pub backing_pixel: u64 = 0
+    pub save_under: i32 = 0
+    pub event_mask: i64 = 0
+    pub do_not_propagate: i64 = 0
+    pub override_redirect: i32 = 0
+    pub colormap: u64 = 0
+    pub cursor: u64 = 0
+}
+
+/// Which `WindowAttributes` are set.
+pub const SET_BACKGROUND: u64 = 2
+pub const SET_BORDER: u64 = 8
+pub const SET_OVERRIDE_REDIRECT: u64 = 512
+pub const SET_EVENTS: u64 = 2048
+pub const SET_COLORMAP: u64 = 8192
+
+/// `XA_ATOM` and `XA_STRING`: names every X server knows by number.
+pub const ATOM: u64 = 4
+pub const STRING: u64 = 31
+
+pub const GRAB_ASYNC: i32 = 1
+pub const TRUE_COLOR: i32 = 4
+
+pub extern service X11 {
+    fn open(name: Option<std.ffi.CStr>) -> Option<Display> = "XOpenDisplay"
+    fn close(d: Display) -> i32 = "XCloseDisplay"
+    /// The socket to wait on for events.
+    fn socket(d: Display) -> i32 = "XConnectionNumber"
+    fn flush(d: Display) -> i32 = "XFlush"
+    /// How many events can be read without waiting.
+    fn pending(d: Display) -> i32 = "XPending"
+    /// Looks at the next event but leaves it there.
+    fn peek_event(d: Display, mut e: Event) -> i32 = "XPeekEvent"
+    fn next_event(d: Display, mut e: Event) -> i32 = "XNextEvent"
+    /// The same, for when the next event is known to be a `SELECTION_REQUEST`.
+    fn next_paste_request(d: Display, mut e: PasteRequest) -> i32 = "XNextEvent"
+    fn atom(d: Display, name: std.ffi.CStr, only_if_exists: i32) -> u64 = "XInternAtom"
+
+    // Windows
+    fn default_screen(d: Display) -> i32 = "XDefaultScreen"
+    fn root_window(d: Display) -> u64 = "XDefaultRootWindow"
+    fn match_visual(d: Display, screen: i32, depth: i32, class: i32, mut info: VisualInfo) -> i32 = "XMatchVisualInfo"
+    fn create_colormap(d: Display, window: u64, visual: u64, alloc: i32) -> u64 = "XCreateColormap"
+    fn create_window(
+        d: Display, parent: u64, x: i32, y: i32, width: u32, height: u32, border: u32, depth: i32
+        class: u32, visual: u64, set: u64, mut attributes: WindowAttributes
+    ) -> u64 = "XCreateWindow"
+    fn set_title(d: Display, window: u64, title: std.ffi.CStr) -> i32 = "XStoreName"
+    fn show_on_top(d: Display, window: u64) -> i32 = "XMapRaised"
+    fn hide(d: Display, window: u64) -> i32 = "XUnmapWindow"
+    fn place(d: Display, window: u64, x: i32, y: i32, width: u32, height: u32) -> i32 = "XMoveResizeWindow"
+    fn pointer(
+        d: Display, window: u64, mut root: u64, mut child: u64, mut root_x: i32, mut root_y: i32
+        mut x: i32, mut y: i32, mut buttons: u32
+    ) -> i32 = "XQueryPointer"
+
+    // Keyboard and mouse
+    fn keysym_named(name: std.ffi.CStr) -> u64 = "XStringToKeysym"
+    fn keycode(d: Display, keysym: u64) -> u8 = "XKeysymToKeycode"
+    fn grab_key(d: Display, code: i32, modifiers: u32, window: u64, owner_events: i32, pointer_mode: i32, keyboard_mode: i32) -> i32 = "XGrabKey"
+    fn ungrab_key(d: Display, code: i32, modifiers: u32, window: u64) -> i32 = "XUngrabKey"
+    /// Makes a key that is held down repeat its press only, not press and release.
+    fn repeat_presses_only(d: Display, yes: i32, supported: u64) -> i32 = "XkbSetDetectableAutoRepeat"
+    fn grab_keyboard(d: Display, window: u64, owner_events: i32, pointer_mode: i32, keyboard_mode: i32, time: u64) -> i32 = "XGrabKeyboard"
+    fn ungrab_keyboard(d: Display, time: u64) -> i32 = "XUngrabKeyboard"
+    fn grab_pointer(
+        d: Display, window: u64, owner_events: i32, events: u32, pointer_mode: i32, keyboard_mode: i32
+        confine_to: u64, cursor: u64, time: u64
+    ) -> i32 = "XGrabPointer"
+    fn ungrab_pointer(d: Display, time: u64) -> i32 = "XUngrabPointer"
+
+    // Text input
+    fn set_locale(category: i32, name: std.ffi.CStr) -> u64 = "setlocale"
+    fn set_locale_modifiers(modifiers: std.ffi.CStr) -> u64 = "XSetLocaleModifiers"
+    fn open_input_method(d: Display, database: u64, name: u64, class: u64) -> Option<InputMethod> = "XOpenIM"
+    /// Takes pairs of a name and a value, and a final 0.
+    fn create_input_context(
+        im: InputMethod, ...style_name: std.ffi.CStr, style: u64, client_name: std.ffi.CStr, client: u64
+        focus_name: std.ffi.CStr, focus: u64, end: u64
+    ) -> Option<InputContext> = "XCreateIC"
+    fn focus_input_context(ic: InputContext) = "XSetICFocus"
+    /// `true` when the input method used the event itself, so nothing else should.
+    fn filter_event(mut e: Event, window: u64) -> i32 = "XFilterEvent"
+    fn lookup_text(ic: InputContext, mut e: Event, @ptr mut text: [u8], size: i32, mut keysym: u64, mut status: i32) -> i32 = "Xutf8LookupString"
+    fn lookup_ascii(mut e: Event, @ptr mut text: [u8], size: i32, mut keysym: u64, compose: u64) -> i32 = "XLookupString"
+
+    // Clipboard
+    fn own_selection(d: Display, selection: u64, window: u64, time: u64) -> i32 = "XSetSelectionOwner"
+    fn selection_owner(d: Display, selection: u64) -> u64 = "XGetSelectionOwner"
+    fn set_property_bytes(d: Display, window: u64, property: u64, kind: u64, bits: i32, mode: i32, @ptr data: [u8], count: i32) -> i32 = "XChangeProperty"
+    fn set_property_atoms(d: Display, window: u64, property: u64, kind: u64, bits: i32, mode: i32, @ptr data: [u64], count: i32) -> i32 = "XChangeProperty"
+    fn send_answer(d: Display, window: u64, propagate: i32, events: i64, mut e: PasteAnswer) -> i32 = "XSendEvent"
+    /// Asks the clipboard's owner to put its text in `property`. `SELECTION_NOTIFY` says when it has.
+    fn request_selection(d: Display, selection: u64, target: u64, property: u64, window: u64, time: u64) -> i32 = "XConvertSelection"
+
+    // From `x11_helpers.c`
+    fn catch_errors() = "teleskop_x_catch_errors"
+    fn take_error(d: Display) -> i32 = "teleskop_x_take_error"
+    fn take_property(d: Display, window: u64, property: u64, @ptr mut text: [u8], size: i32) -> i32 = "teleskop_x_take_property"
+    fn dpi(d: Display) -> f64 = "teleskop_x_dpi"
+    fn monitor_at(d: Display, root: u64, x: i32, y: i32, @ptr mut area: [i32]) -> i32 = "teleskop_x_monitor_at"
+}

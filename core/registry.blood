@@ -1,0 +1,45 @@
+/// The list of plugins. This is the one file to edit when adding or removing one.
+///
+/// To add a plugin:
+///   1. Write `plugins/yours.blood` with a struct and an `impl teleskop.Plugin for ...`.
+///   2. Below, add a field to `Plugins`, a value for it in `build`, and a line in `search`.
+///   3. Rebuild with `./build.sh`.
+namespace teleskop
+
+pub struct Plugins {
+    apps: teleskop.apps.Apps
+    calculator: teleskop.calculator.Calculator
+    files: teleskop.files.Files
+    system: teleskop.system.System
+    web: teleskop.web.Web
+}
+
+/// Builds every plugin quickly, so the first window can open straight away.
+pub fn Plugins.start(env: Environment) -> Plugins needs { std.sys.Fs } {
+    Plugins.build(env, teleskop.files.Files.from_cache(env))
+}
+
+/// Builds every plugin with the latest from disk. Runs in the background, so it may take a while.
+pub fn Plugins.refresh(env: Environment) -> Plugins needs { std.sys.Fs } {
+    Plugins.build(env, teleskop.files.Files.scan(env))
+}
+
+/// Files are passed in because they alone are slow to find. The rest are built the same way both times.
+priv fn Plugins.build(env: Environment, move files: teleskop.files.Files) -> Plugins needs { std.sys.Fs } {
+    Plugins {
+        apps: teleskop.apps.Apps.scan(env)
+        calculator: teleskop.calculator.Calculator {}
+        files: move files
+        system: teleskop.system.System.new(env.os)
+        web: teleskop.web.Web { address: env.config.web_search.clone() }
+    }
+}
+
+/// Asks every plugin. The order doesn't matter: rows are ranked by score afterwards.
+pub fn Plugins.search(p: Plugins, mut s: Search) {
+    p.apps.search(mut s)
+    p.calculator.search(mut s)
+    p.files.search(mut s)
+    p.system.search(mut s)
+    p.web.search(mut s)
+}

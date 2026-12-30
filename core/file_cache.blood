@@ -1,0 +1,55 @@
+/// Saves the file index and loads it again.
+///
+/// The format is private to Teleskop: a version line, the row count, then each column in turn.
+/// A file that is missing, damaged or from another version simply gives an empty index, and the
+/// scan that follows every start fills it again.
+namespace teleskop
+
+/// Change this whenever the format changes.
+priv const MAGIC: str = "teleskop files 1\n"
+
+pub fn FileIndex.save(ix: FileIndex, path: str) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.with_capacity(32 + ix.names.len() + ix.len() * 9)
+    out.push_str(MAGIC)
+    out.push_u64_le(ix.len())
+    for end in ix.ends { out.push_u32_le(end) }
+    for parent in ix.parents { out.push_u32_le(parent) }
+    for folder in ix.folders { out.push_byte(if folder { 1 } else { 0 }) }
+    out.push_bytes(ix.names.view_of())
+    // Losing the cache only makes the next start slower, so a full disk is not worth an error.
+    let _ = (try {
+        make_private_folder(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write_atomic(path, out.view_of())?
+    }).ok()
+}
+
+pub fn FileIndex.load(path: str) -> FileIndex needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return FileIndex.empty()
+    FileIndex.decode(bytes) ?? FileIndex.empty()
+}
+
+pub fn FileIndex.decode(bytes: [u8]) -> Option<FileIndex> {
+    let magic = MAGIC.len()
+    if bytes.len() < magic + 8 || bytes[0..magic] != std.bytes.of_str(MAGIC).view_of() { return .None }
+    let rows = std.bytes.load_u64_le(bytes, magic)
+    let start = magic + 8
+    if rows > MAX_ROWS * 2 || bytes.len() < start + rows * 9 { return .None }
+    let names = bytes[start + rows * 9..]
+
+    let ix = FileIndex.empty()
+    ix.names.push_bytes(names)
+    let name_start: u32 = 0
+    for row in 0..rows {
+        let end = std.bytes.load_u32_le(bytes, start + row * 4)
+        let parent = std.bytes.load_u32_le(bytes, start + (rows + row) * 4)
+        // Reject anything a search could later trip over.
+        let ordered = parent == NO_PARENT || parent.to_u64() < row
+        if end < name_start || end.to_u64() > names.len() || !ordered { return .None }
+        ix.ends.push(end)
+        ix.parents.push(parent)
+        ix.masks.push(letters(names[name_start.to_u64()..end.to_u64()]))
+        ix.folders.push(bytes[start + rows * 8 + row] == 1)
+        name_start = end
+    }
+    .Some(ix)
+}

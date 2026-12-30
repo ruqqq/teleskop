@@ -1,0 +1,98 @@
+namespace teleskop
+
+/// A small home folder, on a disk that exists only in memory.
+priv fn sample() -> FileIndex needs { std.sys.Fs } {
+    for file in [
+        "Documents/budget 2026.xlsx"
+        "Documents/projects/teleskop/Documents/notes.txt"
+        "Documents/projects/teleskop/core/main.blood"
+        "Documents/projects/teleskop/café.txt"
+    ] {
+        let path = "/home/me/$file"
+        let _ = (try {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+            std.sys.Fs.write(path, [1u8])?
+        }).ok()
+    }
+    FileIndex.scan(["/home/me"], [])
+}
+
+priv fn paths(ix: FileIndex, text: str) -> Vec<str> { ix.search(text, 10).map { hit => ix.path(hit.row) } }
+
+test "folders nearer the top come first" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "documents") == ["/home/me/Documents", "/home/me/Documents/projects/teleskop/Documents"]
+    }
+}
+
+test "words may match the name or the folders it is in" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "tele core") == ["/home/me/Documents/projects/teleskop/core"]
+        assert paths(sample(), "budget 2026") == ["/home/me/Documents/budget 2026.xlsx"]
+        assert paths(sample(), "tele budget").is_empty()
+    }
+}
+
+test "case, accents and missing letters" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "TELESKOP") == ["/home/me/Documents/projects/teleskop"]
+        assert paths(sample(), "café") == ["/home/me/Documents/projects/teleskop/café.txt"]
+        assert paths(sample(), "xyz").is_empty()
+        assert paths(sample(), "").is_empty()
+    }
+}
+
+test "the name of the home folder itself is not searched" {
+    provide { std.sys.MemFs } {
+        assert paths(sample(), "home").is_empty()
+    }
+}
+
+test "only the best hits are kept, in order" {
+    let top = TopHits.new(3)
+    for score in [5i64, 9, 1, 7, 9] { top.offer(FileHit { row: top.hits.len(), score }) }
+    assert top.hits.map { h => h.score } == [9i64, 9, 7]
+}
+
+test "scanning skips hidden files and unwanted folders" {
+    provide { std.sys.MemFs } {
+        for path in ["/h/a.txt", "/h/.secret/b.txt", "/h/node_modules/c.txt", "/h/sub/d.txt", "/h/Some.app/e.txt"] {
+            std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+            std.sys.Fs.write(path, [1u8])?
+        }
+        let ix = FileIndex.scan(["/h"], ["node_modules"])
+        let found: Vec<str> = []
+        for row in 0..ix.len() { found.push(ix.path(row)) }
+        found.sort()
+        assert found == ["/h", "/h/Some.app", "/h/a.txt", "/h/sub", "/h/sub/d.txt"]
+    }
+}
+
+test "the cache gives back what was saved" {
+    provide { std.sys.MemFs } {
+        sample().save("/cache/files.index")
+        let back = FileIndex.load("/cache/files.index")
+        assert back.len() == sample().len()
+        for row in 0..back.len() {
+            assert back.path(row) == sample().path(row)
+            assert back.is_folder(row) == sample().is_folder(row)
+        }
+    }
+}
+
+test "a damaged cache is ignored" {
+    provide { std.sys.MemFs } {
+        assert FileIndex.load("/nowhere").len() == 0
+        sample().save("/cache/files.index")
+        let bytes = std.sys.Fs.read("/cache/files.index")?
+        // Cut short anywhere, or with any one byte changed, it must never crash a search.
+        for n in 0..bytes.len() {
+            let _ = FileIndex.decode(bytes.view_of()[0..n])
+            let changed = bytes.clone()
+            changed[n] = changed[n] ^ 0xff
+            if FileIndex.decode(changed) is .Some(ix) {
+                for hit in ix.search("doc", 5) { let _ = ix.path(hit.row) }
+            }
+        }
+    }
+}

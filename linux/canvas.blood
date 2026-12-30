@@ -1,0 +1,131 @@
+/// Draws rounded boxes and text. Positions and sizes are in points; the canvas scales them for
+/// sharp screens.
+namespace teleskop_linux
+
+@derive(Copy)
+pub struct Canvas {
+    priv pen: Pen
+}
+
+/// Text size and weight.
+@derive(Copy)
+pub struct Type { pub size: f64, pub bold: bool = false }
+
+/// Tried in order until one is installed.
+priv const FONT_FAMILIES: str = "Inter,Cantarell,Noto Sans,Sans"
+
+/// Runs `draw` with a canvas for `surface`, then shows all of it at once. `cut` leaves out that
+/// much of the drawing at the left and the top.
+pub fn Canvas.draw_on(surface: Surface, scale: f64, cut: f64, draw: (Canvas) -> ()) needs { Cairo } {
+    let pen = Cairo.pen(surface)
+    Cairo.begin_group(pen)
+    Cairo.scale(pen, scale, scale)
+    Cairo.shift(pen, -cut, -cut)
+    draw(Canvas { pen })
+    Cairo.end_group(pen)
+    Cairo.operator(pen, REPLACE)
+    Cairo.paint(pen)
+    Cairo.free_pen(pen)
+    Cairo.flush(surface)
+}
+
+@derive(Copy)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// The same rectangle with `by` more on every side.
+pub fn Rect.grown(r: Rect, by: f64) -> Rect { Rect { x: r.x - by, y: r.y - by, w: r.w + by * 2.0, h: r.h + by * 2.0 } }
+
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+pub fn Canvas.fill(c: Canvas, r: Rect, radius: f64, color: teleskop.Rgb, alpha: f64 = 1.0) needs { Cairo } {
+    c.set_color(color, alpha)
+    c.outline(r, radius)
+    Cairo.fill(c.pen)
+}
+
+/// Runs `draw`, keeping only what falls inside `r`.
+pub fn Canvas.clipped(c: Canvas, r: Rect, draw: () -> ()) needs { Cairo } {
+    Cairo.new_shape(c.pen)
+    Cairo.rectangle(c.pen, r.x, r.y, r.w, r.h)
+    Cairo.clip(c.pen)
+    draw()
+    Cairo.unclip(c.pen)
+}
+
+/// A line one point wide around `r`, just inside it.
+pub fn Canvas.border(c: Canvas, r: Rect, radius: f64, color: teleskop.Rgb) needs { Cairo } {
+    c.set_color(color, 1.0)
+    Cairo.line_width(c.pen, 1.0)
+    c.outline(r.grown(-0.5), radius - 0.5)
+    Cairo.stroke(c.pen)
+}
+
+priv fn Canvas.set_color(c: Canvas, color: teleskop.Rgb, alpha: f64) needs { Cairo } {
+    Cairo.color(c.pen, color.r.to_f64() / 255.0, color.g.to_f64() / 255.0, color.b.to_f64() / 255.0, alpha)
+}
+
+/// A box with round corners: a quarter circle at each one. Cairo joins them with straight lines.
+priv fn Canvas.outline(c: Canvas, r: Rect, radius: f64) needs { Cairo } {
+    let quarter = std.f64.PI / 2.0
+    let (left, top) = (r.x + radius, r.y + radius)
+    let (right, bottom) = (r.x + r.w - radius, r.y + r.h - radius)
+    Cairo.new_shape(c.pen)
+    Cairo.arc(c.pen, right, top, radius, -quarter, 0.0)
+    Cairo.arc(c.pen, right, bottom, radius, 0.0, quarter)
+    Cairo.arc(c.pen, left, bottom, radius, quarter, quarter * 2.0)
+    Cairo.arc(c.pen, left, top, radius, quarter * 2.0, quarter * 3.0)
+    Cairo.close_shape(c.pen)
+}
+
+/// Where text goes across its space.
+@derive(Copy, Eq)
+pub enum Align { Left, Center, Right }
+
+/// Draws one line of text, centred from top to bottom in `space`, and returns its width. Text that
+/// is too wide loses its middle, which for a path is the least useful part.
+pub fn Canvas.text(c: Canvas, text: str, space: Rect, style: Type, color: teleskop.Rgb, align: Align = .Left) -> f64 needs { Cairo } {
+    let layout = c.layout(text, style)
+    Cairo.set_width(layout, (std.num.max(space.w, 0.0) * PANGO_SCALE).to_i32())
+    Cairo.set_cut(layout, CUT_MIDDLE)
+    let (w, h) = measure(layout)
+    let x = match align {
+        .Left => space.x
+        .Center => space.x + (space.w - w) / 2.0
+        .Right => space.x + space.w - w
+    }
+    c.set_color(color, 1.0)
+    Cairo.move_to(c.pen, x, space.y + (space.h - h) / 2.0)
+    Cairo.show_layout(c.pen, layout)
+    Cairo.free_layout(layout)
+    w
+}
+
+/// How wide `text` is when drawn on one line.
+pub fn Canvas.width(c: Canvas, text: str, style: Type) -> f64 needs { Cairo } {
+    let layout = c.layout(text, style)
+    let (w, _) = measure(layout)
+    Cairo.free_layout(layout)
+    w
+}
+
+priv fn Canvas.layout(c: Canvas, text: str, style: Type) -> Layout needs { Cairo } {
+    let layout = Cairo.layout(c.pen)
+    Cairo.one_line(layout, 1)
+    Cairo.set_text(layout, std.bytes.of_str(text), text.len().to_i32())
+    // An arena holds the C copy of the text below, and frees it at the closing bracket.
+    provide { std.mem.Arena } {
+        let weight = if style.bold { "Bold" } else { "" }
+        let name = std.ffi.CStr.from_str("$FONT_FAMILIES $weight ${std.text.fmt_f64_fixed(style.size, 1)}px") ?? c"Sans"
+        let font = Cairo.font(name)
+        Cairo.set_font(layout, font)
+        Cairo.free_font(font)
+    }
+    layout
+}
+
+priv fn measure(layout: Layout) -> (f64, f64) needs { Cairo } {
+    let w: i32 = 0
+    let h: i32 = 0
+    Cairo.size(layout, mut w, mut h)
+    (w.to_f64() / PANGO_SCALE, h.to_f64() / PANGO_SCALE)
+}

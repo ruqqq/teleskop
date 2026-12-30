@@ -1,0 +1,28 @@
+namespace teleskop_linux
+
+test "letters are typed, control characters are not" {
+    let edit = TextEdit {}
+    assert handle_key(Key { sym: 'a', text: "a" }, mut edit) == .Edit
+    assert handle_key(Key { sym: 0xe9, text: "é" }, mut edit) == .Edit
+    assert handle_key(Key { sym: 0xffbe, text: "\u{1}" }, mut edit) == .Ignore
+    assert handle_key(Key { sym: 'x', alt: true, text: "x" }, mut edit) == .Ignore
+    assert edit.text == "aé"
+}
+
+test "arrows move, Enter picks, Escape goes back" {
+    let edit = TextEdit {}
+    assert handle_key(Key { sym: DOWN }, mut edit) == .Move(1)
+    assert handle_key(Key { sym: 'p', ctrl: true, text: "\u{10}" }, mut edit) == .Move(-1)
+    assert handle_key(Key { sym: RETURN }, mut edit) == .Choose(false)
+    assert handle_key(Key { sym: RETURN, ctrl: true }, mut edit) == .Choose(true)
+    assert handle_key(Key { sym: ESCAPE }, mut edit) == .Back
+}
+
+test "shortcuts edit the text" {
+    let edit = TextEdit {}
+    edit.insert("two words")
+    assert handle_key(Key { sym: 'w', ctrl: true }, mut edit) == .Edit
+    assert edit.text == "two "
+    assert handle_key(Key { sym: 'u', ctrl: true }, mut edit) == .Edit
+    assert edit.text == ""
+}

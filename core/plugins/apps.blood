@@ -1,0 +1,50 @@
+/// Finds installed applications.
+///
+/// With nothing typed it lists them all, so opening Teleskop always shows something useful.
+namespace teleskop.apps
+
+pub struct App {
+    pub name: str
+    pub path: str
+    /// Other words to find it by, such as "browser" for Firefox. Never shown.
+    pub keywords: str = ""
+}
+
+pub struct Apps { priv apps: Vec<App> }
+
+pub fn Apps.from_list(move apps: Vec<App>) -> Apps { Apps { apps } }
+
+pub fn Apps.scan(env: teleskop.Environment) -> Apps needs { std.sys.Fs } {
+    if env.os is .MacOs {
+        Apps { apps: scan_macos(env.home) }
+    } else {
+        Apps { apps: scan_linux(env.data_dirs) }
+    }
+}
+
+impl teleskop.Plugin for Apps {
+    fn search(p: Apps, mut s: teleskop.Search) {
+        for app in p.apps {
+            let score = s.score(app.name) ?? (keyword_score(app, s.text) ?? continue)
+            s.add(teleskop.Item {
+                title: app.name.clone()
+                kind: .App
+                // Launching apps is what a launcher is opened for most.
+                score: score + 30
+                action: .Launch(app.path.clone())
+                alt: .Some(teleskop.Alternative { label: "Show in folder", action: .Reveal(app.path.clone()) })
+            })
+        }
+    }
+}
+
+/// Counts for less than a match on the name the user can see. Keywords must start with the text:
+/// letters spread out across them would match by accident.
+priv fn keyword_score(app: App, text: str) -> Option<i64> {
+    if text.len() < 3 { return .None }
+    let wanted = std.text.ascii_lower_str(text)
+    for word in app.keywords.split(";") {
+        if std.text.ascii_lower_str(word).starts_with(wanted) { return .Some(20) }
+    }
+    .None
+}

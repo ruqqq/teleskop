@@ -1,0 +1,83 @@
+/// What each key does while the window is open.
+namespace teleskop_linux
+
+/// Keys that aren't text have a number of their own (a "keysym", from `X11/keysymdef.h`).
+priv const BACKSPACE: u64 = 0xff08
+priv const TAB: u64 = 0xff09
+priv const BACK_TAB: u64 = 0xfe20
+priv const RETURN: u64 = 0xff0d
+priv const KEYPAD_ENTER: u64 = 0xff8d
+priv const ESCAPE: u64 = 0xff1b
+priv const DELETE: u64 = 0xffff
+priv const HOME: u64 = 0xff50
+priv const LEFT: u64 = 0xff51
+priv const UP: u64 = 0xff52
+priv const RIGHT: u64 = 0xff53
+priv const DOWN: u64 = 0xff54
+priv const PAGE_UP: u64 = 0xff55
+priv const PAGE_DOWN: u64 = 0xff56
+priv const END: u64 = 0xff57
+
+/// A key press, with the text it types, if any.
+pub struct Key {
+    pub sym: u64
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub text: str = ""
+}
+
+@derive(Eq, Show, Copy)
+pub enum Command {
+    /// The text may have changed: search again if it has.
+    Edit
+    /// Move the selection by this many rows.
+    Move { by: i64 }
+    /// Pick the selected row, or its second action.
+    Choose { alternative: bool }
+    /// Escape: go back a step, or hide.
+    Back
+    Ignore
+}
+
+/// Works out what a key means, and changes `edit` when it is about the text.
+pub fn handle_key(key: Key, mut edit: TextEdit) -> Command {
+    let page = teleskop.VISIBLE_ROWS.to_i64()
+    match key.sym {
+        s if s == ESCAPE => return .Back
+        s if s == RETURN || s == KEYPAD_ENTER => return .Choose(key.ctrl)
+        s if s == UP || s == BACK_TAB => return .Move(-1)
+        s if s == DOWN || s == TAB => return .Move(1)
+        s if s == PAGE_UP => return .Move(-page)
+        s if s == PAGE_DOWN => return .Move(page)
+        s if s == LEFT => edit.left()
+        s if s == RIGHT => edit.right()
+        s if s == HOME => edit.home()
+        s if s == END => edit.end()
+        s if s == DELETE => edit.delete()
+        s if s == BACKSPACE => if key.ctrl { edit.backspace_word() } else { edit.backspace() }
+        s if key.ctrl => return ctrl_key(s, mut edit)
+        _ => {
+            if key.alt || !is_text(key.text) { return .Ignore }
+            edit.insert(key.text)
+        }
+    }
+    .Edit
+}
+
+/// Shortcuts from the terminal and from other launchers.
+priv fn ctrl_key(sym: u64, mut edit: TextEdit) -> Command {
+    // The number of a letter key is the letter itself.
+    match sym.to_u8() {
+        'n' | 'j' => return .Move(1)
+        'p' | 'k' => return .Move(-1)
+        'a' => edit.home()
+        'e' => edit.end()
+        'u' => edit.clear()
+        'w' => edit.backspace_word()
+        _ => return .Ignore
+    }
+    .Edit
+}
+
+/// Keys such as Escape also produce "text": a control character that must not be typed.
+priv fn is_text(text: str) -> bool { !text.is_empty() && text.byte(0) >= ' ' && text.byte(0) != 127 }

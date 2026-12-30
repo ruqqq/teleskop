@@ -1,0 +1,134 @@
+/// Works out sums such as `12 * (3 + 4)`. Enter copies the answer.
+namespace teleskop.calculator
+
+@derive(Copy)
+pub struct Calculator {}
+
+impl teleskop.Plugin for Calculator {
+    fn search(_p: Calculator, mut s: teleskop.Search) {
+        let sum = evaluate(s.text) ?? return
+        // A plain number is not a question.
+        if sum.steps == 0 { return }
+        let answer = ""
+        std.text.push_f64_trimmed(mut answer, sum.value, 10)
+        s.add(teleskop.Item {
+            title: answer.clone()
+            subtitle: "${s.text} ="
+            kind: .Answer
+            // Nothing else can be meant by a sum, so it goes first.
+            score: 1000
+            action: .Copy(answer)
+        })
+    }
+}
+
+@derive(Copy)
+pub struct Sum {
+    pub value: f64
+    /// How many times something was added, multiplied and so on.
+    pub steps: u64
+}
+
+/// The text is not a sum, or its answer is not a number (such as `1 / 0`).
+@derive(Copy, Eq, Show)
+pub struct NotASum {}
+
+pub fn evaluate(text: str) -> Sum fails { NotASum } {
+    let r = Reader { text: std.bytes.of_str(text) }
+    let value = r.sum()?
+    if r.peek() != END || !value.is_finite() { fail NotASum {} }
+    Sum { value, steps: r.steps }
+}
+
+/// Reads the text from left to right, with one function for each level of precedence:
+///
+///     sum     = product, then any number of: ("+" or "-") product
+///     product = power, then any number of: ("*" or "/" or "%") power
+///     power   = value, then perhaps: "^" power
+///     value   = a number, or "(" sum ")", or "-" power
+priv struct Reader {
+    text: Vec<u8>
+    at: u64 = 0
+    steps: u64 = 0
+    depth: u64 = 0
+}
+
+/// What `peek` answers when there is nothing left.
+priv const END: u8 = 0
+
+/// More brackets inside brackets than this is a mistake, and would use up the stack.
+priv const MAX_DEPTH: u64 = 64
+
+/// The next character that isn't a space, without moving past it.
+priv fn Reader.peek(mut r: Reader) -> u8 {
+    while r.at < r.text.len() && r.text[r.at] == ' ' { r.at += 1 }
+    if r.at < r.text.len() { r.text[r.at] } else { END }
+}
+
+priv fn Reader.sum(mut r: Reader) -> f64 fails { NotASum } {
+    let total = r.product()?
+    while true {
+        match r.peek() {
+            '+' => { r.step(); total += r.product()? }
+            '-' => { r.step(); total -= r.product()? }
+            _ => break
+        }
+    }
+    total
+}
+
+priv fn Reader.product(mut r: Reader) -> f64 fails { NotASum } {
+    let total = r.power()?
+    while true {
+        match r.peek() {
+            '*' => { r.step(); total *= r.power()? }
+            '/' => { r.step(); total /= r.power()? }
+            '%' => { r.step(); total = total % r.power()? }
+            _ => break
+        }
+    }
+    total
+}
+
+priv fn Reader.power(mut r: Reader) -> f64 fails { NotASum } {
+    r.depth += 1
+    if r.depth > MAX_DEPTH { fail NotASum {} }
+    let base = r.value()?
+    let result = if r.peek() == '^' {
+        r.step()
+        std.f64.pow(base, r.power()?)
+    } else {
+        base
+    }
+    r.depth -= 1
+    result
+}
+
+priv fn Reader.value(mut r: Reader) -> f64 fails { NotASum } {
+    match r.peek() {
+        '-' => {
+            r.at += 1
+            -(r.power()?)
+        }
+        '(' => {
+            r.at += 1
+            let inside = r.sum()?
+            if r.peek() != ')' { fail NotASum {} }
+            r.at += 1
+            inside
+        }
+        _ => r.number()?
+    }
+}
+
+priv fn Reader.number(mut r: Reader) -> f64 fails { NotASum } {
+    let start = r.at
+    while r.at < r.text.len() && (std.text.is_ascii_digit(r.text[r.at]) || r.text[r.at] == '.') { r.at += 1 }
+    std.num.parse_f64_bytes(r.text.view_of()[start..r.at]) catch { _ => fail NotASum {} }
+}
+
+/// Moves past a sign such as `+` and counts it.
+priv fn Reader.step(mut r: Reader) {
+    r.at += 1
+    r.steps += 1
+}

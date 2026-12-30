@@ -1,0 +1,74 @@
+/// The parts of Cairo (shapes) and Pango (text) that Teleskop uses, declared for Blood.
+/// `canvas.blood` turns them into something pleasant to draw with.
+namespace teleskop_linux
+
+/// Something to draw on (C: `cairo_surface_t *`).
+@repr(transparent) @derive(Copy)
+pub struct Surface { priv raw: u64 }
+
+/// A pen: current colour, shape and position (C: `cairo_t *`).
+@repr(transparent) @derive(Copy)
+pub struct Pen { priv raw: u64 }
+
+/// A piece of text with its font, ready to measure or draw (C: `PangoLayout *`).
+@repr(transparent) @derive(Copy)
+pub struct Layout { priv raw: u64 }
+
+/// A font family, size and weight (C: `PangoFontDescription *`).
+@repr(transparent) @derive(Copy)
+pub struct Font { priv raw: u64 }
+
+/// Pango measures in 1024ths of a pixel.
+pub const PANGO_SCALE: f64 = 1024.0
+
+/// Puts the "…" for text that is too long in its middle.
+pub const CUT_MIDDLE: i32 = 2
+
+/// How new paint combines with old: this replaces it, see-through parts included.
+pub const REPLACE: i32 = 1
+
+/// Red, green, blue and see-through, 8 bits each.
+pub const ARGB: i32 = 0
+
+pub extern service Cairo {
+    fn window_surface(d: Display, window: u64, visual: u64, width: i32, height: i32) -> Surface = "cairo_xlib_surface_create"
+    fn image_surface(format: i32, width: i32, height: i32) -> Surface = "cairo_image_surface_create"
+    fn write_png(s: Surface, path: std.ffi.CStr) -> i32 = "cairo_surface_write_to_png"
+    fn flush(s: Surface) = "cairo_surface_flush"
+    fn free_surface(s: Surface) = "cairo_surface_destroy"
+
+    fn pen(s: Surface) -> Pen = "cairo_create"
+    fn free_pen(p: Pen) = "cairo_destroy"
+    fn scale(p: Pen, x: f64, y: f64) = "cairo_scale"
+    fn shift(p: Pen, x: f64, y: f64) = "cairo_translate"
+    fn color(p: Pen, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    fn operator(p: Pen, how: i32) = "cairo_set_operator"
+    fn paint(p: Pen) = "cairo_paint"
+    /// Everything drawn between these two appears at once, so the window never flickers.
+    fn begin_group(p: Pen) = "cairo_push_group"
+    fn end_group(p: Pen) = "cairo_pop_group_to_source"
+
+    fn new_shape(p: Pen) = "cairo_new_path"
+    fn arc(p: Pen, x: f64, y: f64, radius: f64, from: f64, to: f64) = "cairo_arc"
+    fn close_shape(p: Pen) = "cairo_close_path"
+    fn rectangle(p: Pen, x: f64, y: f64, width: f64, height: f64) = "cairo_rectangle"
+    fn fill(p: Pen) = "cairo_fill"
+    /// Limits drawing to the current shape, until `unclip`.
+    fn clip(p: Pen) = "cairo_clip"
+    fn unclip(p: Pen) = "cairo_reset_clip"
+    fn stroke(p: Pen) = "cairo_stroke"
+    fn line_width(p: Pen, width: f64) = "cairo_set_line_width"
+    fn move_to(p: Pen, x: f64, y: f64) = "cairo_move_to"
+
+    fn layout(p: Pen) -> Layout = "pango_cairo_create_layout"
+    fn show_layout(p: Pen, l: Layout) = "pango_cairo_show_layout"
+    fn free_layout(l: Layout) = "g_object_unref"
+    fn font(description: std.ffi.CStr) -> Font = "pango_font_description_from_string"
+    fn free_font(f: Font) = "pango_font_description_free"
+    fn set_font(l: Layout, f: Font) = "pango_layout_set_font_description"
+    fn set_text(l: Layout, @ptr text: [u8], length: i32) = "pango_layout_set_text"
+    fn set_width(l: Layout, width: i32) = "pango_layout_set_width"
+    fn set_cut(l: Layout, where: i32) = "pango_layout_set_ellipsize"
+    fn one_line(l: Layout, yes: i32) = "pango_layout_set_single_paragraph_mode"
+    fn size(l: Layout, mut width: i32, mut height: i32) = "pango_layout_get_size"
+}

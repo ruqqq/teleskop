@@ -1,0 +1,27 @@
+namespace teleskop.calculator
+
+priv fn answer(text: str) -> Option<str> {
+    let s = teleskop.Search.new(text)
+    Calculator {}.search(mut s)
+    if s.items.is_empty() { .None } else { .Some(s.items[0].title.clone()) }
+}
+
+test "sums follow the usual rules" {
+    assert answer("12*(3+4)") == .Some("84")
+    assert answer("2 + 3 * 4") == .Some("14")
+    assert answer("2^3^2") == .Some("512")
+    assert answer("-2 + 5") == .Some("3")
+    assert answer("10 % 4 - 1") == .Some("1")
+    assert answer("0.1 + 0.2") == .Some("0.3")
+    assert answer("1/3") == .Some("0.3333333333")
+}
+
+test "anything else is left to the other plugins" {
+    for text in ["", "42", "firefox", "2 +", "(1+2", "1/0", "1..2+1", "c++", "3 apples + 2"] {
+        assert answer(text) is .None
+    }
+}
+
+test "endless brackets are refused rather than crashing" {
+    assert answer("((((((((((".repeat(1000)) is .None
+}

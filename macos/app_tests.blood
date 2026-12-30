@@ -1,0 +1,124 @@
+/// Drives the macOS window without a screen: `ui.FakeShell` stands in for the graphics card, so
+/// these run on Linux too.
+namespace teleskop_macos
+
+/// An app on a made-up Mac with three programs.
+priv fn new_app() -> App needs { std.sys.Fs } {
+    for name in ["Calendar", "Notes", "Safari"] { let _ = (try std.sys.Fs.make_dir_all("/Applications/$name.app/Contents")).ok() }
+    let env = teleskop.Environment {
+        os: .MacOs
+        home: "/Users/me"
+        config_dir: "/config"
+        cache_dir: "/cache"
+        data_dirs: []
+        config: teleskop.Config.default("/Users/me", .MacOs)
+    }
+    App { launcher: teleskop.Launcher.new(teleskop.Plugins.start(env), teleskop.History.load(env)) }
+}
+
+priv fn open(mut a: App) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(256, teleskop.WIDTH.to_f32(), teleskop.panel_height().to_f32())
+    draw_frame(a, mut scene)
+    scene.input(mut a, .Focus(field_id()))
+    draw_frame(a, mut scene)
+    scene
+}
+
+priv fn draw_frame(a: App, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step(a, mut shell, ui.OutlineText {})
+}
+
+priv fn press(mut a: App, mut scene: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) {
+    scene.input(mut a, .Key { key, mods })
+    draw_frame(a, mut scene)
+}
+
+test "typing searches, and fast typing loses nothing" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        // Without drawing in between, as when several keys arrive at once.
+        for i in 0..3 { scene.input(mut a, .Key { key: .Char("saf".byte(i).to_u32()) }) }
+        draw_frame(a, mut scene)
+        assert a.launcher.text == "saf"
+        assert a.launcher.items[0].title == "Safari"
+    }
+}
+
+test "the arrow keys move the selection and leave the text alone" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        press(mut a, mut scene, .Down)
+        press(mut a, mut scene, .Down)
+        press(mut a, mut scene, .Up)
+        assert a.launcher.selected == 1
+        assert a.launcher.text == ""
+    }
+}
+
+test "Enter chooses, with Cmd the second action" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        press(mut a, mut scene, .Enter)
+        press(mut a, mut scene, .Enter, ui.Mods { cmd: true })
+        assert a.todo == [.Choose(false), .Choose(true)]
+    }
+}
+
+test "Escape clears the text first and hides after that" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        press(mut a, mut scene, .Char('n'))
+        press(mut a, mut scene, .Escape)
+        assert a.launcher.text == "" && a.todo.is_empty()
+        press(mut a, mut scene, .Escape)
+        assert a.todo == [.Hide]
+    }
+}
+
+test "the shortcut works while the field has the keyboard" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        press(mut a, mut scene, .Hotkey(TOGGLE_HOTKEY))
+        assert a.todo == [.Toggle]
+    }
+}
+
+test "a click chooses its row, and typing still works after it" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        let scene = open(mut a)
+        let second_row = (teleskop.SEARCH_HEIGHT + teleskop.LIST_PADDING + teleskop.ROW_HEIGHT * 1.5).to_f32()
+        scene.input(mut a, .Down { x: 200.0, y: second_row })
+        scene.input(mut a, .Up { x: 200.0, y: second_row })
+        draw_frame(a, mut scene)
+        assert a.launcher.selected == 1
+        assert a.todo == [.Choose(false)]
+        press(mut a, mut scene, .Char('n'))
+        assert a.launcher.text == "n"
+    }
+}
+
+test "the mouse selects a row only once it moves" {
+    provide { std.sys.MemFs } {
+        let a = new_app()
+        a.mouse_is_resting = true
+        let scene = open(mut a)
+        let third_row = (teleskop.SEARCH_HEIGHT + teleskop.LIST_PADDING + teleskop.ROW_HEIGHT * 2.5).to_f32()
+        scene.input(mut a, .Move { x: 200.0, y: third_row })
+        assert a.launcher.selected == 0
+        scene.input(mut a, .Move { x: 203.0, y: third_row })
+        assert a.launcher.selected == 2
+    }
+}
+
+test "shortcut keys have codes" {
+    for key in ["space", "a", "0", "f12", "return"] { assert key_code(key).is_some() }
+    assert key_code("å") is .None
+    assert modifiers(teleskop.Hotkey { alt: true, key: "space" }) == ui.Mods { opt: true }
+}

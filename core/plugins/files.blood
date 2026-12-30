@@ -1,0 +1,43 @@
+/// Finds files and folders by name.
+namespace teleskop.files
+
+/// More rows than fit in the window, so there is something to scroll to.
+priv const MAX_FILES: u64 = 30
+
+pub struct Files {
+    priv index: teleskop.FileIndex
+    priv home: str
+}
+
+/// Uses the index saved last time, so that files can be found at once after starting.
+pub fn Files.from_cache(env: teleskop.Environment) -> Files needs { std.sys.Fs } {
+    Files { index: teleskop.FileIndex.load(cache_path(env)), home: env.home.clone() }
+}
+
+/// Looks at the disk, which can take seconds, and saves what it finds for next time.
+pub fn Files.scan(env: teleskop.Environment) -> Files needs { std.sys.Fs } {
+    let index = teleskop.FileIndex.scan(env.config.folders, env.config.skip)
+    index.save(cache_path(env))
+    Files { index: move index, home: env.home.clone() }
+}
+
+priv fn cache_path(env: teleskop.Environment) -> str { "${env.cache_dir}/files.index" }
+
+impl teleskop.Plugin for Files {
+    fn search(p: Files, mut s: teleskop.Search) {
+        for hit in p.index.search(s.text, MAX_FILES) {
+            let path = p.index.path(hit.row)
+            let title = p.index.name_text(hit.row)
+            let folder = p.index.is_folder(hit.row)
+            s.add(teleskop.Item {
+                subtitle: teleskop.shorten(p.home, std.path.parent(path) ?? "/")
+                kind: if folder { .Folder } else { .File }
+                // Folders are fewer and more often wanted.
+                score: hit.score + teleskop.closeness(s.text, title) + if folder { 6 } else { 0 }
+                title
+                action: .Open(path.clone())
+                alt: .Some(teleskop.Alternative { label: "Show in folder", action: .Reveal(path) })
+            })
+        }
+    }
+}

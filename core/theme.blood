@@ -1,0 +1,73 @@
+/// How Teleskop looks: colours, sizes and the little tile on each row. Both windows draw from
+/// this file, so a change here shows up on Linux and macOS alike.
+namespace teleskop
+
+@derive(Copy)
+pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+
+pub const PANEL: Rgb = Rgb { r: 21, g: 23, b: 33 }
+pub const EDGE: Rgb = Rgb { r: 52, g: 56, b: 75 }
+pub const LINE: Rgb = Rgb { r: 36, g: 39, b: 54 }
+pub const SELECTED: Rgb = Rgb { r: 39, g: 43, b: 61 }
+pub const TEXT: Rgb = Rgb { r: 236, g: 237, b: 243 }
+pub const MUTED: Rgb = Rgb { r: 141, g: 146, b: 168 }
+pub const ACCENT: Rgb = Rgb { r: 245, g: 189, b: 92 }
+
+// Sizes in points, before scaling for sharp screens.
+pub const WIDTH: f64 = 680.0
+pub const SEARCH_HEIGHT: f64 = 60.0
+pub const ROW_HEIGHT: f64 = 46.0
+pub const LIST_PADDING: f64 = 8.0
+pub const FOOTER_HEIGHT: f64 = 38.0
+pub const RADIUS: f64 = 14.0
+
+pub const PLACEHOLDER: str = "Search apps, files and commands"
+
+pub fn list_height() -> f64 { VISIBLE_ROWS.to_f64() * ROW_HEIGHT + LIST_PADDING * 2.0 }
+
+pub fn panel_height() -> f64 { SEARCH_HEIGHT + list_height() + FOOTER_HEIGHT }
+
+/// The one to four characters on an item's tile, which stands in for an icon.
+pub fn Item.badge(it: Item) -> str {
+    match it.kind {
+        .App => first_letter(it.title)
+        .Folder => "/"
+        .File => file_badge(it.title)
+        .Command => ">"
+        .Answer => "="
+        .Web => "?"
+    }
+}
+
+pub fn Kind.color(k: Kind) -> Rgb {
+    match k {
+        .App => Rgb { r: 78, g: 104, b: 196 }
+        .Folder => Rgb { r: 176, g: 126, b: 48 }
+        .File => Rgb { r: 70, g: 76, b: 100 }
+        .Command => Rgb { r: 134, g: 78, b: 156 }
+        .Answer => Rgb { r: 44, g: 132, b: 106 }
+        .Web => Rgb { r: 50, g: 118, b: 148 }
+    }
+}
+
+priv fn first_letter(text: str) -> str {
+    if text.is_empty() { return "" }
+    let first = std.text.decode_char(text, 0)
+    std.text.upper(text[..first.len].clone())
+}
+
+/// The ending of a file name, such as `PDF`, if it is short enough to fit.
+priv fn file_badge(name: str) -> str {
+    let ending = std.path.extension(name) ?? return "·"
+    if ending.is_empty() || ending.len() > 4 || !std.bytes.is_ascii(ending) { return "·" }
+    std.text.ascii_upper_str(ending)
+}
+
+/// Shortens text to about `longest` letters by taking out its middle, for windows that can't
+/// measure text while drawing.
+pub fn cut_middle(text: str, longest: u64) -> str {
+    if text.len() <= longest { return text.clone() }
+    let start = text.floor_char_boundary(longest / 2)
+    let end = text.floor_char_boundary(text.len() - longest / 2)
+    "${text[..start]}…${text[end..]}"
+}

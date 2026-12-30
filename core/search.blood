@@ -1,0 +1,60 @@
+/// One search: the text typed, the scorer, and the rows plugins have added so far.
+namespace teleskop
+
+/// Rows kept after ranking. The window shows `VISIBLE_ROWS` of them and scrolls through the rest.
+pub const MAX_RESULTS: u64 = 50
+
+pub struct Search {
+    /// What the user typed, without spaces around it.
+    pub text: str
+    pub items: Vec<Item> = []
+    priv matcher: fuzzy.Matcher
+}
+
+pub fn Search.new(text: str) -> Search {
+    Search { text: text.trim(), matcher: fuzzy.Matcher.new(.Insensitive) }
+}
+
+/// How well `candidate` matches the text, or `.None` if it doesn't. Letters may be spread out
+/// ("ffx" finds "Firefox"), but starts of words and runs of letters score higher.
+pub fn Search.score(mut s: Search, candidate: str) -> Option<i64> {
+    let best = s.matcher.score_only(s.text, candidate) ?? return .None
+    .Some(best + closeness(s.text, candidate))
+}
+
+pub fn Search.add(mut s: Search, move item: Item) { s.items.push(move item) }
+
+/// Extra points for names that are close to being exactly what was typed.
+pub fn closeness(text: str, candidate: str) -> i64 {
+    if text.is_empty() { return 0 }
+    // A name with fewer leftover letters is more likely to be the one meant.
+    let leftover = candidate.len().to_i64() - text.len().to_i64()
+    let points = std.num.max(0, 20 - leftover)
+    if starts_with(candidate, text) { points += 20 }
+    points
+}
+
+/// Upper and lower case count as the same letter.
+priv fn starts_with(name: str, start: str) -> bool {
+    name.len() >= start.len()
+        && name.is_char_boundary(start.len())
+        && std.text.eq_ignore_ascii_case(name[..start.len()], start)
+}
+
+/// Best rows first, and no more than `MAX_RESULTS`. With nothing typed, equal rows are in
+/// alphabetical order; otherwise the shorter title wins.
+pub fn Search.finish(move s: Search) -> Vec<Item> {
+    let by_length = !s.text.is_empty()
+    let items = move s.items
+    items.sort_by { a, b =>
+        if a.score != b.score {
+            b.score.cmp(a.score)
+        } else if by_length && a.title.len() != b.title.len() {
+            a.title.len().cmp(b.title.len())
+        } else {
+            a.title.cmp(b.title)
+        }
+    }
+    items.truncate(MAX_RESULTS)
+    items
+}

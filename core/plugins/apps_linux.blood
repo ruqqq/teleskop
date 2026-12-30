@@ -1,0 +1,44 @@
+/// Reads `.desktop` files, the way Linux desktops describe installed applications.
+/// https://specifications.freedesktop.org/desktop-entry-spec/latest/
+namespace teleskop.apps
+
+/// `data_dirs` is in order of importance: an entry hides later ones with the same file name.
+pub fn scan_linux(data_dirs: Vec<str>) -> Vec<App> needs { std.sys.Fs } {
+    let apps: Vec<App> = []
+    let seen: Set<str> = Set.new()
+    for dir in data_dirs {
+        let folder = std.path.join(dir, "applications")
+        for file in std.sys.Fs.list(folder) ?? [] {
+            if !file.name.ends_with(".desktop") || !seen.insert(file.name.clone()) { continue }
+            let path = std.path.join(folder, file.name)
+            let text = std.sys.Fs.read_text(path) ?? continue
+            if parse_desktop_entry(text, path) is .Some(app) { apps.push(app) }
+        }
+    }
+    apps
+}
+
+/// The app a `.desktop` file describes, or `.None` for one that menus are told not to show.
+pub fn parse_desktop_entry(text: str, path: str) -> Option<App> {
+    let app = App { name: "", path: path.clone() }
+    let in_entry = false
+    for line in text.lines() {
+        if line.starts_with("[") {
+            // Later sections describe extra actions, such as "New Window".
+            if in_entry { break }
+            in_entry = line.trim() == "[Desktop Entry]"
+            continue
+        }
+        if !in_entry { continue }
+        let eq = line.find("=") ?? continue
+        let value = line[eq + 1..].trim()
+        match line[..eq].trim() {
+            "Name" => app.name = value
+            "Keywords" => app.keywords = value
+            "Type" => if value != "Application" { return .None }
+            "NoDisplay" | "Hidden" => if value == "true" { return .None }
+            _ => {}
+        }
+    }
+    if app.name.is_empty() { .None } else { .Some(app) }
+}

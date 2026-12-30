@@ -1,0 +1,63 @@
+/// Facts about this computer and user, read once at start and handed to plugins that need them.
+namespace teleskop
+
+pub struct Environment {
+    pub os: std.os.Os
+    /// The user's home folder, without a slash at the end.
+    pub home: str
+    /// Where Teleskop keeps `config.toml`.
+    pub config_dir: str
+    /// Where Teleskop keeps files it can rebuild or afford to lose.
+    pub cache_dir: str
+    /// Linux only: folders that hold an `applications` folder.
+    pub data_dirs: Vec<str>
+    pub config: Config
+}
+
+pub fn Environment.read() -> Environment needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    let config_dir = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config", "teleskop")
+    let cache_dir = std.path.join(std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "$home/.cache", "teleskop")
+    let os = std.os.target()
+    Environment {
+        os
+        config: Config.load("$config_dir/config.toml", home, os)
+        data_dirs: linux_data_dirs(home)
+        home
+        config_dir
+        cache_dir
+    }
+}
+
+/// The folders the desktop itself searches, the user's own first.
+/// https://specifications.freedesktop.org/basedir-spec/latest/
+priv fn linux_data_dirs(home: str) -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = [std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$home/.local/share"]
+    let system = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+    for dir in system.split(":") { add_once(mut dirs, dir) }
+    // Often missing from the variable when a program is started at login.
+    add_once(mut dirs, "/var/lib/snapd/desktop")
+    add_once(mut dirs, "/var/lib/flatpak/exports/share")
+    add_once(mut dirs, "$home/.local/share/flatpak/exports/share")
+    dirs
+}
+
+priv fn add_once(mut dirs: Vec<str>, dir: str) {
+    if !dir.is_empty() && !dirs.contains(dir) { dirs.push(dir.clone()) }
+}
+
+/// `/home/me/Music` as `~/Music`.
+pub fn Environment.short_path(e: Environment, path: str) -> str { shorten(e.home, path) }
+
+pub fn shorten(home: str, path: str) -> str {
+    if path == home { return "~" }
+    if path.starts_with("$home/") { "~${path[home.len()..]}" } else { path.clone() }
+}
+
+/// Makes a folder that only this user can look into: names of files and habits are nobody
+/// else's business.
+fn make_private_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+}

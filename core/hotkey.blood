@@ -1,0 +1,52 @@
+/// The global shortcut, as written in the settings: `alt+space`, `ctrl+shift+k`, `super+f1`.
+namespace teleskop
+
+@derive(Eq, Show)
+pub struct Hotkey {
+    pub ctrl: bool = false
+    /// Option on macOS.
+    pub alt: bool = false
+    pub shift: bool = false
+    /// The Windows key on Linux, Command on macOS.
+    pub super: bool = false
+    /// In lower case: a letter, a digit, `space`, `tab`, `return`, or `f1` to `f12`.
+    pub key: str
+}
+
+pub fn Hotkey.parse(text: str) -> Option<Hotkey> {
+    let h = Hotkey { key: "" }
+    for part in std.text.ascii_lower_str(text).split("+") {
+        // Only the last part may be the key itself.
+        if !h.key.is_empty() { return .None }
+        match part.trim() {
+            "ctrl" | "control" => h.ctrl = true
+            "alt" | "option" => h.alt = true
+            "shift" => h.shift = true
+            "super" | "cmd" | "command" | "win" => h.super = true
+            "enter" => h.key = "return"
+            name => if is_key_name(name) { h.key = name.clone() } else { return .None }
+        }
+    }
+    // Without Ctrl, Alt or Super it would get in the way of ordinary typing.
+    if h.key.is_empty() || !(h.ctrl || h.alt || h.super) { .None } else { .Some(h) }
+}
+
+priv fn is_key_name(name: str) -> bool {
+    if name == "space" || name == "tab" || name == "return" { return true }
+    if name.len() == 1 { return std.text.is_ascii_alnum(name.byte(0)) }
+    if !name.starts_with("f") { return false }
+    let number = std.num.parse_u64(name[1..]) ?? 0
+    number >= 1 && number <= 12
+}
+
+/// For messages: `Ctrl+Alt+Space`.
+pub fn Hotkey.label(h: Hotkey) -> str {
+    let parts: Vec<str> = []
+    if h.ctrl { parts.push("Ctrl") }
+    if h.alt { parts.push("Alt") }
+    if h.shift { parts.push("Shift") }
+    if h.super { parts.push("Super") }
+    let first = std.text.ascii_upper_str(h.key[..1].clone())
+    parts.push("$first${h.key[1..]}")
+    std.text.join(parts, "+")
+}

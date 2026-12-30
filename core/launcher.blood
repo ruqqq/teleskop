@@ -1,0 +1,144 @@
+/// What the window shows and how it reacts, without knowing how it is drawn. The Linux and macOS
+/// windows both drive a `Launcher` and draw what it holds.
+namespace teleskop
+
+/// Rows on screen at once.
+pub const VISIBLE_ROWS: u64 = 8
+
+pub struct Launcher {
+    pub text: str = ""
+    /// Matching rows, best first.
+    pub items: Vec<Item> = []
+    pub selected: u64 = 0
+    /// The first row on screen. Moves when the selection goes past an edge.
+    pub first: u64 = 0
+    /// A few words for the user, such as "Copied". Shown in the footer until the text changes.
+    pub notice: str = ""
+    /// Set while asking "are you sure?" about this item. `items` then holds the two answers.
+    priv asking: Option<Item> = .None
+    priv plugins: Plugins
+    priv history: History
+}
+
+/// What the window should do after the user picks a row.
+pub enum Outcome {
+    /// Nothing: there was no row, or the launcher is now asking for confirmation.
+    Stay
+    /// Hide, then do this.
+    Do(Action)
+}
+
+pub fn Launcher.new(move plugins: Plugins, move history: History) -> Launcher {
+    let l = Launcher { plugins, history }
+    l.set_text("")
+    l
+}
+
+/// Searches for new text. Call it with "" each time the window opens.
+pub fn Launcher.set_text(mut l: Launcher, text: str) {
+    let s = Search.new(text)
+    l.plugins.search(mut s)
+    for item in mut s.items { item.score = std.i64.saturating_add(item.score, l.history.boost(item)) }
+    l.text = text.clone()
+    l.notice = ""
+    l.show(s.finish())
+    l.asking = .None
+}
+
+/// Swaps in freshly built plugins and searches again.
+pub fn Launcher.set_plugins(mut l: Launcher, move plugins: Plugins) {
+    l.plugins = plugins
+    // Leave the question alone if one is being asked.
+    if l.asking is .Some(_) { return }
+    let (selected, first) = (l.selected, l.first)
+    l.set_text(l.text.clone())
+    if selected < l.items.len() {
+        l.selected = selected
+        l.first = first
+    }
+}
+
+priv fn Launcher.show(mut l: Launcher, move items: Vec<Item>) {
+    l.items = items
+    l.selected = 0
+    l.first = 0
+}
+
+/// Moves the selection by `by` rows. A single step past either end goes round to the other;
+/// a longer jump stops there.
+pub fn Launcher.move_selection(mut l: Launcher, by: i64) {
+    if l.items.is_empty() { return }
+    let last = l.items.len().to_i64() - 1
+    let target = l.selected.to_i64() + by
+    if by == -1 && target < 0 { target = last }
+    if by == 1 && target > last { target = 0 }
+    l.select(std.num.clamp(target, 0, last).to_u64())
+}
+
+/// Selects a row and scrolls just far enough to show it.
+pub fn Launcher.select(mut l: Launcher, row: u64) {
+    if row >= l.items.len() { return }
+    l.selected = row
+    if row < l.first { l.first = row }
+    if row >= l.first + VISIBLE_ROWS { l.first = row + 1 - VISIBLE_ROWS }
+}
+
+/// One past the last row on screen.
+pub fn Launcher.end(l: Launcher) -> u64 { std.num.min(l.first + VISIBLE_ROWS, l.items.len()) }
+
+/// Picks the selected row. `alternative` asks for its second action, such as "Show in folder".
+pub fn Launcher.choose(mut l: Launcher, alternative: bool) -> Outcome needs { std.sys.Fs } {
+    let item = l.items.get_cloned(l.selected) ?? return .Stay
+    if l.asking is .Some(asked) {
+        if l.selected != YES_ROW {
+            l.set_text(l.text.clone())
+            return .Stay
+        }
+        item = asked.clone()
+    } else if item.ask_first {
+        l.show(confirmation(item))
+        l.asking = .Some(item)
+        return .Stay
+    }
+    l.history.record(item)
+    if alternative && item.alt is .Some(alt) { return .Do(alt.action.clone()) }
+    .Do(item.action)
+}
+
+/// Goes back one step: from a question to the results, or from some text to none. `false` means
+/// there was nothing to go back from, so the window should hide.
+pub fn Launcher.back(mut l: Launcher) -> bool {
+    if l.asking is .Some(_) {
+        l.set_text(l.text.clone())
+        return true
+    }
+    if l.text.is_empty() { return false }
+    l.set_text("")
+    true
+}
+
+/// The second row, so that pressing Enter twice by accident does no harm.
+priv const YES_ROW: u64 = 1
+
+priv fn confirmation(item: Item) -> Vec<Item> {
+    [
+        Item { title: "Cancel", subtitle: "Go back", kind: item.kind, score: 0, action: item.action.clone() }
+        Item { title: "${item.title} now", subtitle: "Unsaved work may be lost", kind: item.kind, score: 0, action: item.action.clone() }
+    ]
+}
+
+/// The words for Enter in the footer.
+pub fn Launcher.primary_label(l: Launcher) -> str {
+    let item = l.items.get_view(l.selected) ?? return ""
+    match item.action {
+        .Copy(_) => "Copy answer"
+        .Launch(_) | .Open(_) | .Reveal(_) => "Open"
+        .Run(_) | .Refresh | .Quit => if l.asking is .Some(_) && l.selected != YES_ROW { "Go back" } else { "Run" }
+    }
+}
+
+/// The words for the second action in the footer, or nothing if the row has none.
+pub fn Launcher.alternative_label(l: Launcher) -> str {
+    let item = l.items.get_view(l.selected) ?? return ""
+    match item.alt { .Some(alt) => alt.label.clone(), .None => "" }
+}

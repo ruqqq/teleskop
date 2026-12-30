@@ -1,0 +1,18 @@
+/// The Linux program: an X11 window drawn with Cairo and Pango.
+///
+/// The files in `vendor/lib` are one-line linker scripts that name the libraries every desktop
+/// already has installed, so building needs no `-dev` packages.
+Package {
+    name: "teleskop_linux"
+    version: "0.1.0"
+    entry: "teleskop_linux.main"
+    deps: [Dep { name: "teleskop", caps: [.Env, .Fs, .Process, .Clock] }]
+    ffi: Ffi {
+        symbols: ["X*", "setlocale", "teleskop_x_*", "cairo_*", "pango_*", "g_object_unref"]
+        linux: Link {
+            c_sources: ["x11_helpers.c"]
+            libs: ["X11", "Xrandr", "cairo", "pango-1.0", "pangocairo-1.0", "gobject-2.0"]
+            ld_flags: ["-Lvendor/lib"]
+        }
+    }
+}

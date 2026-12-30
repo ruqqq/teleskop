@@ -1,0 +1,48 @@
+/// Remembers what the user picks, so that favourites rise to the top.
+///
+/// Kept as a text file, one line for each item: how often it was picked, a tab, then its key.
+namespace teleskop
+
+pub struct History {
+    priv counts: Map<str, u64>
+    priv path: str
+}
+
+pub fn History.load(env: Environment) -> History needs { std.sys.Fs } {
+    let path = "${env.cache_dir}/history.tsv"
+    History { counts: parse_history(std.sys.Fs.read_text(path) ?? ""), path }
+}
+
+pub fn parse_history(text: str) -> Map<str, u64> {
+    let counts: Map<str, u64> = Map.new()
+    for line in text.lines() {
+        let tab = line.find("\t") ?? continue
+        let count = std.num.parse_u64(line[..tab]) ?? continue
+        counts.insert(line[tab + 1..].clone(), count)
+    }
+    counts
+}
+
+/// Points to add to an item's score. They level off, so a favourite still loses to a much
+/// better match.
+pub fn History.boost(h: History, item: Item) -> i64 {
+    let count = (try h.counts.get(item.key())).ok() ?? 0
+    std.num.min(count, 10).to_i64() * 4
+}
+
+/// Counts one more pick of `item` and saves.
+pub fn History.record(mut h: History, item: Item) needs { std.sys.Fs } {
+    // Answers and web searches are different every time, so there is nothing to learn from them.
+    if item.kind is .Answer | .Web { return }
+    let key = item.key()
+    let count = (try h.counts.get(key)).ok() ?? 0
+    h.counts.insert(key, count + 1)
+
+    let text = ""
+    h.counts.for_each { k, n => text.push("$n\t$k\n") }
+    // The history is a convenience; failing to save it must not stop the item from opening.
+    let _ = (try {
+        make_private_folder(std.path.parent(h.path) ?? "/")?
+        std.sys.Fs.write_atomic(h.path, std.bytes.of_str(text))?
+    }).ok()
+}

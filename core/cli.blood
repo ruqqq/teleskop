@@ -1,0 +1,20 @@
+/// `teleskop search TEXT`: prints what the window would show. Handy when working on a plugin.
+namespace teleskop
+
+pub fn print_search(text: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let env = Environment.read()
+    let started = std.sys.Clock.now()
+    let plugins = Plugins.refresh(env)
+    let built = std.sys.Clock.now()
+    let l = Launcher.new(plugins, History.load(env))
+    // The first search also warms up the processor's caches; time the next one, as in real use.
+    l.set_text(text)
+    let warm = std.sys.Clock.now()
+    l.set_text(text)
+    let searched = std.sys.Clock.now()
+
+    let out = ""
+    for item in l.items { out.push("${item.score}\t${item.kind.label()}\t${item.title}\t${item.subtitle}\n") }
+    out.push("\nBuilt plugins in ${(built - started) / 1_000_000} ms, searched in ${(searched - warm) / 1_000} µs.\n")
+    let _ = (try std.sys.Stdio.write_out(out)).ok()
+}

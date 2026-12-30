@@ -1,0 +1,31 @@
+/// Finds `.app` bundles in the folders macOS keeps them in.
+namespace teleskop.apps
+
+pub fn scan_macos(home: str) -> Vec<App> needs { std.sys.Fs } {
+    let apps: Vec<App> = []
+    for folder in [
+        "/Applications"
+        "/System/Applications"
+        // Safari and other apps that macOS updates on their own live here.
+        "/System/Cryptexes/App/System/Applications"
+        "/System/Library/CoreServices/Applications"
+        "$home/Applications"
+    ] {
+        add_bundles(folder, 1, mut apps)
+    }
+    apps.push(App { name: "Finder", path: "/System/Library/CoreServices/Finder.app" })
+    apps
+}
+
+/// Adds the bundles in `folder`, and in folders inside it down to `depth` levels, which is how
+/// `Utilities` and suites such as Adobe's are found.
+priv fn add_bundles(folder: str, depth: u64, mut apps: Vec<App>) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        let path = std.path.join(folder, entry.name)
+        if entry.name.ends_with(".app") {
+            apps.push(App { name: entry.name[..entry.name.len() - 4].clone(), path })
+        } else if entry.kind is .Dir && depth > 0 {
+            add_bundles(path, depth - 1, mut apps)
+        }
+    }
+}

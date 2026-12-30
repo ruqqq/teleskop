@@ -1,0 +1,56 @@
+/// The global shortcut: asks the X server to send one key combination here, whichever program is
+/// in front.
+namespace teleskop_linux
+
+@derive(Copy)
+pub struct Shortcut {
+    priv code: u32
+    priv modifiers: u32
+}
+
+/// Caps Lock and Num Lock count as held-down keys too, so the shortcut is claimed with each mix.
+priv const LOCKS: [u32; 4] = [0, CAPS_LOCK, NUM_LOCK, CAPS_LOCK | NUM_LOCK]
+
+/// Fails if another program has the combination already, which on GNOME is common.
+pub fn Shortcut.claim(d: Display, h: teleskop.Hotkey) -> Option<Shortcut> needs { X11 } {
+    let s = Shortcut { code: key_code(d, h.key), modifiers: modifier_bits(h) }
+    if s.code == 0 { return .None }
+    let root = X11.root_window(d)
+    let _ = X11.take_error(d)
+    for lock in LOCKS { let _ = X11.grab_key(d, s.code.to_i32(), s.modifiers | lock, root, 0, GRAB_ASYNC, GRAB_ASYNC) }
+    if X11.take_error(d) == 0 { return .Some(s) }
+    for lock in LOCKS { let _ = X11.ungrab_key(d, s.code.to_i32(), s.modifiers | lock, root) }
+    let _ = X11.take_error(d)
+    .None
+}
+
+/// Whether the event is for this combination.
+pub fn Shortcut.matches(s: Shortcut, e: Event) -> bool {
+    e.detail == s.code && e.state & (SHIFT | CONTROL | ALT | SUPER) == s.modifiers
+}
+
+/// Whether the event is for the shortcut's main key, with or without the others.
+pub fn Shortcut.is_key(s: Shortcut, e: Event) -> bool { e.detail == s.code }
+
+priv fn modifier_bits(h: teleskop.Hotkey) -> u32 {
+    let bits: u32 = 0
+    if h.ctrl { bits |= CONTROL }
+    if h.alt { bits |= ALT }
+    if h.shift { bits |= SHIFT }
+    if h.super { bits |= SUPER }
+    bits
+}
+
+/// The number of the physical key, or 0 if this keyboard doesn't have it.
+priv fn key_code(d: Display, key: str) -> u32 needs { X11 } {
+    let name = match key {
+        "return" => "Return"
+        "tab" => "Tab"
+        // F1 to F12 are written with a capital. Letters, digits and `space` are not.
+        _ => if key.len() > 1 && key.starts_with("f") { std.text.ascii_upper_str(key) } else { key.clone() }
+    }
+    provide { std.mem.Arena } {
+        let c_name = std.ffi.CStr.from_str(name) ?? return 0
+        X11.keycode(d, X11.keysym_named(c_name)).to_u32()
+    }
+}

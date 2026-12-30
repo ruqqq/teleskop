@@ -1,0 +1,66 @@
+/// Copy and paste. On X11 the clipboard holds nothing itself: the program that copied something
+/// keeps it, and hands it over each time another program pastes.
+namespace teleskop_linux
+
+pub struct Clipboard {
+    priv d: Display
+    priv window: u64
+    /// What was copied from here, for as long as nothing else is copied.
+    priv text: str = ""
+    priv names: Names
+}
+
+/// X11 calls kinds of data, and places to put them, by numbers it gives out ("atoms").
+@derive(Copy)
+priv struct Names { clipboard: u64, targets: u64, utf8: u64, incoming: u64 }
+
+pub fn Clipboard.open(d: Display, window: u64) -> Clipboard needs { X11 } {
+    let names = Names {
+        clipboard: X11.atom(d, c"CLIPBOARD", 0)
+        targets: X11.atom(d, c"TARGETS", 0)
+        utf8: X11.atom(d, c"UTF8_STRING", 0)
+        incoming: X11.atom(d, c"TELESKOP_PASTE", 0)
+    }
+    Clipboard { d, window, names }
+}
+
+pub fn Clipboard.put(mut c: Clipboard, text: str) needs { X11 } {
+    c.text = text.clone()
+    let now: u64 = 0
+    let _ = X11.own_selection(c.d, c.names.clipboard, c.window, now)
+    let _ = X11.flush(c.d)
+}
+
+/// Another program is pasting: puts the text, or the list of kinds on offer, where it asks.
+pub fn Clipboard.answer(c: Clipboard, r: PasteRequest) needs { X11 } {
+    let replace: i32 = 0
+    // Old programs leave the place empty and mean the kind.
+    let place = if r.property != 0 { r.property } else { r.target }
+    if r.target == c.names.targets {
+        let kinds = [c.names.targets, c.names.utf8, STRING]
+        let _ = X11.set_property_atoms(c.d, r.requestor, place, ATOM, 32, replace, kinds, kinds.len().to_i32())
+    } else if r.target == c.names.utf8 || r.target == STRING {
+        let _ = X11.set_property_bytes(c.d, r.requestor, place, r.target, 8, replace, std.bytes.of_str(c.text), c.text.len().to_i32())
+    } else {
+        place = 0
+    }
+    let answer = PasteAnswer {
+        requestor: r.requestor, selection: r.selection, target: r.target, property: place, time: r.time
+    }
+    let _ = X11.send_answer(c.d, r.requestor, 0, 0, mut answer)
+    let _ = X11.flush(c.d)
+}
+
+/// Asks for the clipboard's text. A `SELECTION_NOTIFY` event follows, then `take_pasted` has it.
+pub fn Clipboard.request(c: Clipboard) needs { X11 } {
+    let _ = X11.request_selection(c.d, c.names.clipboard, c.names.utf8, c.names.incoming, c.window, 0)
+}
+
+/// The text, on one line. Longer than a kilobyte is no use in a search field and is ignored.
+pub fn Clipboard.take_pasted(c: Clipboard) -> str needs { X11 } {
+    let bytes = [0u8; 1024]
+    let size = bytes.len().to_i32()
+    let count = X11.take_property(c.d, c.window, c.names.incoming, mut bytes, size)
+    let text = std.text.from_utf8_lossy(bytes[..count.to_u64()])
+    text.replace("\r", "").replace("\n", " ").trim().clone()
+}

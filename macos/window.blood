@@ -1,0 +1,180 @@
+/// The window on the real screen, and the loop that keeps it going. The panel is made once at
+/// start, then shown and hidden, so opening it is immediate.
+namespace teleskop_macos
+
+/// How long to wait for an event before looking around. Hidden, only the shortcut matters, and
+/// that wakes the loop by itself.
+priv const WAIT_VISIBLE_MS: u64 = 16
+priv const WAIT_HIDDEN_MS: u64 = 1000
+
+/// How long "Copied" is shown before the window hides.
+priv const NOTICE_NS: u64 = 450_000_000
+
+/// Used when the shortcut in the settings can't be had.
+priv const SPARE_HOTKEY: str = "ctrl+alt+space"
+
+/// How far down the screen the window is, as a part of the screen's height.
+priv const FROM_TOP: f32 = 0.2
+
+/// What the loop keeps track of besides the `App`.
+priv struct Session {
+    /// The window's number, for calls to `ui.WindowHost`.
+    host: u64
+    visible: bool = false
+    refresh: teleskop.RefreshState
+    /// When to hide by itself, after saying "Copied".
+    hide_at: Option<u64> = .None
+    /// Said the next time the window opens.
+    news: str = ""
+    running: bool = true
+}
+
+/// Runs until asked to quit. Returns `false` if it couldn't start.
+pub fn run(env: teleskop.Environment) -> bool
+needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let (w, h) = (teleskop.WIDTH.to_f32(), teleskop.panel_height().to_f32())
+    // `NonActivating`: the program you were using stays in front and gets the keyboard back.
+    let mode = ui.SurfaceMode.FloatingPanel { start_hidden: true, focus: .NonActivating }
+    let window = ui.Window.open(w, h, "Teleskop", .Dark, mode)
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("teleskop: could not open a window")
+        return false
+    }
+    defer window.close()
+    let host = window.host_handle()
+    let _ = ui.WindowHost.set_dock_icon_visible(host, 0)
+
+    let scene = ui.Scene.new<Msg>(w, h)
+    if !env.config.animations { scene.prefer(.Instant) }
+    let app = App { launcher: teleskop.Launcher.new(teleskop.Plugins.start(env), teleskop.History.load(env)) }
+    let s = Session { host, refresh: teleskop.RefreshState.new() }
+    s.claim_shortcut(mut window, env)
+
+    let refresher = teleskop.Refresher.open()
+    let requests = refresher.requests
+    let results = refresher.results
+    scope {
+        let worker = fork { teleskop.refresh_worker(requests, results, env) }
+        refresher.request(mut s.refresh)
+        let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+        while s.running {
+            let wait = if s.visible { WAIT_VISIBLE_MS } else { WAIT_HIDDEN_MS }
+            if !window.poll_inputs(wait, mut events, mut scene, mut app, ui.OutlineText {}) { break }
+            for todo in app.take_todo() { s.perform(todo, mut app, mut scene, refresher) }
+            if !s.visible { continue }
+            s.each_turn(mut app, mut scene, refresher)
+            let frame = scene.step_host(app, mut window)
+            if frame is .Idle && !scene.wants_frame() { continue }
+            let _ = window.present(mut scene, frame, scene.wants_frame())
+        }
+        refresher.stop()
+        std.tasks.Task.join_ok(move worker)
+    }
+    refresher.close()
+    true
+}
+
+fn App.take_todo(mut a: App) -> Vec<Todo> { std.mem.replace(mut a.todo, []) }
+
+priv fn Session.claim_shortcut(mut s: Session, mut window: ui.Window, env: teleskop.Environment) needs { ui.WindowHost, std.sys.Stdio } {
+    let wanted = teleskop.Hotkey.parse(env.config.hotkey)
+    if wanted is .Some(h) && claim(mut window, h) { return }
+    let spare = teleskop.Hotkey.parse(SPARE_HOTKEY) ?? return
+    s.news = if claim(mut window, spare) {
+        "Can't use '${env.config.hotkey}', so the shortcut is ${spare.label()}"
+    } else {
+        "Can't use '${env.config.hotkey}'. Choose another shortcut in config.toml"
+    }
+    std.sys.Stdio.eprintln("teleskop: ${s.news}")
+}
+
+priv fn claim(mut window: ui.Window, h: teleskop.Hotkey) -> bool needs { ui.WindowHost } {
+    let code = key_code(h.key) ?? return false
+    window.register_hotkey(TOGGLE_HOTKEY, code, modifiers(h))
+}
+
+/// Things that depend on time rather than on an event.
+priv fn Session.each_turn(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher) needs { ui.WindowHost, std.sys.Clock } {
+    if s.hide_at is .Some(at) {
+        if std.sys.Clock.now() >= at { s.hide() }
+        return
+    }
+    // A click elsewhere, or switching to another program.
+    if ui.WindowHost.panel_has_key_focus(s.host) == 0 {
+        s.hide()
+        return
+    }
+    if r.take(mut s.refresh) is .Some(plugins) {
+        app.launcher.set_plugins(plugins)
+        scene.invalidate()
+    }
+}
+
+priv fn Session.perform(mut s: Session, todo: Todo, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher)
+needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match todo {
+        .Hide => s.hide()
+        .Toggle => if s.visible { s.hide() } else { s.show(mut app, mut scene, r) }
+        .Choose(alternative) => {
+            // Already chosen, and about to hide.
+            if s.hide_at is .Some(_) { return }
+            if app.launcher.choose(alternative) is .Do(action) { s.act(action, mut app, r) }
+            scene.invalidate()
+        }
+    }
+}
+
+priv fn Session.show(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher) needs { ui.WindowHost, std.sys.Clock } {
+    if r.take(mut s.refresh) is .Some(plugins) { app.launcher.set_plugins(plugins) }
+    r.request_if_stale(mut s.refresh)
+    app.launcher.set_text("")
+    app.launcher.notice = s.news.clone()
+    s.news = ""
+    app.mouse_is_resting = true
+    scene.invalidate()
+    scene.input(mut app, .Focus(field_id()))
+    s.place()
+    let _ = ui.WindowHost.set_visible(s.host, 1)
+    s.visible = true
+}
+
+/// Puts the window on the screen that has the mouse. macOS measures from the bottom left.
+priv fn Session.place(s: Session) needs { ui.WindowHost } {
+    let found = [ui.DisplayMetrics.zero()]
+    if ui.WindowHost.display_at_pointer(s.host, mut found) == 0 { return }
+    let screen = found[0].visible_rect()
+    let (w, h) = (teleskop.WIDTH.to_f32(), teleskop.panel_height().to_f32())
+    let x = screen.x + (screen.w - w) / 2.0
+    let y = std.num.max(screen.y, screen.y + screen.h * (1.0 - FROM_TOP) - h)
+    let _ = ui.WindowHost.set_panel_origin(s.host, x, y)
+}
+
+priv fn Session.hide(mut s: Session) needs { ui.WindowHost } {
+    let _ = ui.WindowHost.set_visible(s.host, 0)
+    s.visible = false
+    s.hide_at = .None
+}
+
+priv fn Session.act(mut s: Session, action: teleskop.Action, mut app: App, r: teleskop.Refresher)
+needs { ui.WindowHost, std.sys.Process, std.sys.Clock } {
+    match action {
+        .Copy(text) => {
+            let ok = ui.WindowHost.clipboard_write(s.host, std.bytes.of_str(text)) == 1
+            s.say_and_hide(mut app, if ok { "Copied" } else { "Could not copy" })
+        }
+        .Refresh => {
+            r.request(mut s.refresh)
+            s.say_and_hide(mut app, "Looking for new apps and files")
+        }
+        .Quit => s.running = false
+        other => {
+            let command = teleskop.command_for(other, std.os.target()) ?? return
+            if teleskop.start(command) { s.hide() } else { app.launcher.notice = "Could not find '${command[0]}'" }
+        }
+    }
+}
+
+priv fn Session.say_and_hide(mut s: Session, mut app: App, words: str) needs { std.sys.Clock } {
+    app.launcher.notice = words.clone()
+    s.hide_at = .Some(std.sys.Clock.now() + NOTICE_NS)
+}

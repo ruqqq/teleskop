@@ -1,0 +1,55 @@
+/// What the window holds and how it reacts. Nothing here touches the real window, so all of it
+/// can be tested without one, on any computer.
+///
+/// `ui` works in a circle: `draw` describes the window for the current state (see `view.blood`),
+/// the user does something, that sends a `Msg`, `on` changes the state, and `draw` runs again.
+namespace teleskop_macos
+
+@derive(Eq, Show)
+pub enum Msg {
+    Typed(str)
+    Move { by: i64 }
+    /// The mouse is over this row.
+    Point { row: u64 }
+    /// The mouse was pressed on this row.
+    Pick { row: u64, alternative: bool }
+    /// Enter, or Cmd+Enter for the second action.
+    Choose { alternative: bool }
+    /// Escape.
+    Back
+    /// The global shortcut.
+    Toggle
+}
+
+/// Things that reach outside this program. `on` only notes them down; the loop in `window.blood`
+/// does them right after.
+@derive(Eq, Show, Copy)
+pub enum Todo { Choose { alternative: bool }, Hide, Toggle }
+
+pub struct App {
+    pub launcher: teleskop.Launcher
+    pub todo: Vec<Todo> = []
+    /// Set when the window opens. It may open under the mouse, which must not select a row.
+    pub mouse_is_resting: bool = false
+}
+
+impl ui.App<Msg> for App {
+    fn draw(a: App, mut v: ui.View<Msg>) { draw(a, mut v) }
+
+    fn on(mut a: App, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Typed(text) => a.launcher.set_text(text)
+            .Move(by) => a.launcher.move_selection(by)
+            .Point(row) => if a.mouse_is_resting { a.mouse_is_resting = false } else { a.launcher.select(row) }
+            .Pick { row, alternative } => {
+                a.launcher.select(row)
+                a.todo.push(.Choose(alternative))
+                // The click took the keyboard away from the search field.
+                cmds.focus(field_id())
+            }
+            .Choose(alternative) => a.todo.push(.Choose(alternative))
+            .Back => if !a.launcher.back() { a.todo.push(.Hide) }
+            .Toggle => a.todo.push(.Toggle)
+        }
+    }
+}

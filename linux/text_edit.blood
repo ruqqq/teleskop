@@ -1,0 +1,43 @@
+/// The search field: some text and a caret. macOS has its own, so only Linux needs this.
+namespace teleskop_linux
+
+pub struct TextEdit {
+    pub text: str = ""
+    /// How many bytes are before the caret. Always between two characters, never inside one.
+    pub caret: u64 = 0
+}
+
+pub fn TextEdit.insert(mut t: TextEdit, typed: str) {
+    t.text = "${t.text[..t.caret]}$typed${t.text[t.caret..]}"
+    t.caret += typed.len()
+}
+
+pub fn TextEdit.left(mut t: TextEdit) { t.caret = t.before(t.caret) }
+pub fn TextEdit.right(mut t: TextEdit) { t.caret = t.after(t.caret) }
+pub fn TextEdit.home(mut t: TextEdit) { t.caret = 0 }
+pub fn TextEdit.end(mut t: TextEdit) { t.caret = t.text.len() }
+
+pub fn TextEdit.backspace(mut t: TextEdit) { t.cut(t.before(t.caret), t.caret) }
+pub fn TextEdit.delete(mut t: TextEdit) { t.cut(t.caret, t.after(t.caret)) }
+pub fn TextEdit.clear(mut t: TextEdit) { t.cut(0, t.text.len()) }
+
+/// Ctrl+Backspace: the word before the caret and any spaces after it.
+pub fn TextEdit.backspace_word(mut t: TextEdit) {
+    let start = t.caret
+    while start > 0 && t.text.byte(start - 1) == ' ' { start -= 1 }
+    while start > 0 && t.text.byte(start - 1) != ' ' { start -= 1 }
+    t.cut(start, t.caret)
+}
+
+priv fn TextEdit.cut(mut t: TextEdit, from: u64, to: u64) {
+    t.text = "${t.text[..from]}${t.text[to..]}"
+    t.caret = from
+}
+
+/// Where the character before `at` starts.
+priv fn TextEdit.before(t: TextEdit, at: u64) -> u64 { if at == 0 { 0 } else { t.text.floor_char_boundary(at - 1) } }
+
+/// Where the character at `at` ends.
+priv fn TextEdit.after(t: TextEdit, at: u64) -> u64 {
+    if at >= t.text.len() { at } else { at + std.text.decode_char(t.text, at).len }
+}

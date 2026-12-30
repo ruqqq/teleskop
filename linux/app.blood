@@ -1,0 +1,343 @@
+/// The running program: waits for keys, clicks, requests and fresh files, and passes them on.
+/// While the window is hidden it sleeps and uses no processor time at all.
+namespace teleskop_linux
+
+/// Time between two frames of an animation: about 120 per second.
+priv const FRAME_NS: u64 = 8_000_000
+/// How often to look for something that doesn't announce itself, while the window is open.
+priv const CHECK_NS: u64 = 60_000_000
+/// How long "Copied" is shown before the window hides.
+priv const NOTICE_NS: u64 = 450_000_000
+
+/// Used when the shortcut in the settings already belongs to another program.
+priv const SPARE_HOTKEY: str = "ctrl+alt+space"
+
+/// Holding the shortcut down repeats it. This makes one press do one thing.
+@derive(Copy, Eq)
+priv enum Press {
+    /// The key is up: the next press hides the window.
+    Released
+    /// Still down from opening the window.
+    Opening
+    /// Pressed again: hide once it is let go, or the repeats would open the window again.
+    Closing
+}
+
+pub struct App {
+    priv d: Display
+    priv window: Window
+    priv clipboard: Clipboard
+    priv launcher: teleskop.Launcher
+    priv edit: TextEdit = TextEdit {}
+    priv motion: teleskop.Motion = teleskop.Motion {}
+    priv animations: bool
+    priv shortcut: Option<Shortcut> = .None
+    priv press: Press = .Released
+    priv refresh: teleskop.RefreshState
+    priv last_frame: u64 = 0
+    /// Set when something changed that isn't on screen yet.
+    priv needs_drawing: bool = false
+    /// When to hide by itself, after saying "Copied".
+    priv hide_at: Option<u64> = .None
+    /// Said the next time the window opens.
+    priv news: str = ""
+    priv running: bool = true
+}
+
+/// Runs until asked to quit. Returns `false` if it couldn't start.
+pub fn run(env: teleskop.Environment, listener: std.os.Fd) -> bool
+needs { X11, Cairo, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Poll, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
+    let d = X11.open(.None) ?? {
+        std.sys.Stdio.eprintln("teleskop: no X11 screen. On Wayland this needs XWayland.")
+        return false
+    }
+    defer X11.close(d)
+    X11.catch_errors()
+    let _ = X11.repeat_presses_only(d, 1, 0)
+    let window = Window.open(d) ?? {
+        std.sys.Stdio.eprintln("teleskop: this screen can't show see-through windows")
+        return false
+    }
+    let app = App {
+        d
+        clipboard: Clipboard.open(d, window.id)
+        window
+        launcher: teleskop.Launcher.new(teleskop.Plugins.start(env), teleskop.History.load(env))
+        animations: env.config.animations
+        refresh: teleskop.RefreshState.new()
+    }
+    app.claim_shortcut(env)
+
+    let refresher = teleskop.Refresher.open()
+    let requests = refresher.requests
+    let results = refresher.results
+    scope {
+        let worker = fork { teleskop.refresh_worker(requests, results, env) }
+        refresher.request(mut app.refresh)
+        app.loop_until_quit(env, listener, refresher) catch {
+            e => std.sys.Stdio.eprintln("teleskop: stopped: $e")
+        }
+        refresher.stop()
+        std.tasks.Task.join_ok(move worker)
+    }
+    refresher.close()
+    true
+}
+
+priv fn App.claim_shortcut(mut a: App, env: teleskop.Environment) needs { X11, std.sys.Stdio, std.sys.Process } {
+    let wanted = teleskop.Hotkey.parse(env.config.hotkey) ?? {
+        a.tell("'${env.config.hotkey}' is not a shortcut I know, so I'm using $SPARE_HOTKEY")
+        teleskop.Hotkey { ctrl: true, alt: true, key: "space" }
+    }
+    a.shortcut = Shortcut.claim(a.d, wanted)
+    if a.shortcut is .Some(_) { return }
+
+    let spare = teleskop.Hotkey.parse(SPARE_HOTKEY) ?? return
+    a.shortcut = Shortcut.claim(a.d, spare)
+    a.tell(if a.shortcut is .Some(_) {
+        "${wanted.label()} belongs to another program, so I'm using ${spare.label()}"
+    } else {
+        "${wanted.label()} belongs to another program. Set a shortcut for 'teleskop toggle' instead"
+    })
+}
+
+/// Something to know that isn't about what is on screen now: says it in every place that might
+/// be noticed.
+priv fn App.tell(mut a: App, words: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.eprintln("teleskop: $words")
+    let _ = teleskop.start(["notify-send", "--app-name=Teleskop", "Teleskop", words.clone()])
+    a.news = words.clone()
+}
+
+priv const FROM_X11: std.sys.Token = std.sys.Token { raw: 1 }
+priv const FROM_SOCKET: std.sys.Token = std.sys.Token { raw: 2 }
+
+priv fn App.loop_until_quit(mut a: App, env: teleskop.Environment, listener: std.os.Fd, r: teleskop.Refresher)
+needs { X11, Cairo, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Unix, std.sys.Net }
+fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { let _ = (try std.sys.Poll.close(mut poller)).ok() }
+    let readable = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register(mut poller, X11.socket(a.d), FROM_X11, readable)?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), FROM_SOCKET, readable)?
+
+    let ready: Vec<std.sys.PollEvent> = []
+    while a.running {
+        a.handle_events(r)
+        a.each_turn(r)
+        // Handling an event can bring in more of them, which the wait below would not notice.
+        if X11.pending(a.d) > 0 { continue }
+        ready.clear()
+        let _ = std.sys.Poll.wait(mut poller, mut ready, a.longest_wait())?
+        for event in ready {
+            if event.token == FROM_SOCKET { a.handle_request(receive(listener), r) }
+        }
+    }
+}
+
+/// How long nothing needs doing, or `.None` for "until something happens".
+priv fn App.longest_wait(a: App) -> Option<u64> {
+    if !a.window.visible { return .None }
+    if a.motion.is_moving(a.launcher) || !a.window.has_input { return .Some(FRAME_NS) }
+    if a.refresh.waiting || a.hide_at is .Some(_) { return .Some(CHECK_NS) }
+    .None
+}
+
+/// Things that depend on time rather than on an event, and drawing.
+priv fn App.each_turn(mut a: App, r: teleskop.Refresher) needs { X11, Cairo, std.sys.Clock } {
+    if !a.window.visible { return }
+    let now = std.sys.Clock.now()
+    if a.hide_at is .Some(at) && now >= at {
+        a.hide()
+        return
+    }
+    if !a.window.has_input { a.window.grab_input() }
+    if a.hide_at is .None && r.take(mut a.refresh) is .Some(plugins) {
+        a.launcher.set_plugins(plugins)
+        a.needs_drawing = true
+    }
+    if a.motion.is_moving(a.launcher) {
+        // After a rest the last frame is long ago. Count one frame, so that the start is smooth.
+        let elapsed = std.num.min(now - a.last_frame, FRAME_NS * 2)
+        if a.animations { let _ = a.motion.step(a.launcher, elapsed) } else { a.motion.jump(a.launcher) }
+        a.needs_drawing = true
+    }
+    a.last_frame = now
+    if a.needs_drawing {
+        a.window.draw(a.launcher, a.edit.caret, a.motion)
+        a.needs_drawing = false
+    }
+}
+
+priv fn App.show(mut a: App, r: teleskop.Refresher) needs { X11, std.sys.Clock } {
+    if r.take(mut a.refresh) is .Some(plugins) { a.launcher.set_plugins(plugins) }
+    r.request_if_stale(mut a.refresh)
+    a.edit = TextEdit {}
+    a.launcher.set_text("")
+    a.launcher.notice = a.news.clone()
+    a.news = ""
+    a.motion.jump(a.launcher)
+    a.window.show()
+    a.needs_drawing = true
+}
+
+priv fn App.hide(mut a: App) needs { X11 } {
+    a.window.hide()
+    a.hide_at = .None
+    a.press = .Released
+}
+
+priv fn App.handle_request(mut a: App, request: Option<Request>, r: teleskop.Refresher) needs { X11, std.sys.Clock } {
+    match request {
+        .Some(.Toggle) => if a.window.visible { a.hide() } else { a.show(r) }
+        .Some(.Quit) => a.running = false
+        .None => {}
+    }
+}
+
+priv fn App.handle_events(mut a: App, r: teleskop.Refresher) needs { X11, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let e = Event.empty()
+    while a.running && X11.pending(a.d) > 0 {
+        let _ = X11.peek_event(a.d, mut e)
+        if e.kind == SELECTION_REQUEST {
+            let request = PasteRequest {}
+            let _ = X11.next_paste_request(a.d, mut request)
+            a.clipboard.answer(request)
+            continue
+        }
+        let _ = X11.next_event(a.d, mut e)
+        // The shortcut goes first, so that an input method can't swallow it.
+        if a.handle_shortcut(e, r) || X11.filter_event(mut e, 0) != 0 { continue }
+        if a.window.visible { a.handle_event(mut e, r) }
+    }
+}
+
+/// Returns whether the event was about the shortcut.
+priv fn App.handle_shortcut(mut a: App, e: Event, r: teleskop.Refresher) -> bool needs { X11, std.sys.Clock } {
+    let shortcut = a.shortcut ?? return false
+    if e.kind == KEY_PRESS && shortcut.matches(e) {
+        if !a.window.visible {
+            a.show(r)
+            a.press = .Opening
+        } else if a.press == .Released {
+            a.press = .Closing
+        }
+        return true
+    }
+    // The other keys of the shortcut may have been let go first, so only its main key counts.
+    if e.kind == KEY_RELEASE && shortcut.is_key(e) && a.press != .Released {
+        if a.press == .Closing { a.hide() }
+        a.press = .Released
+        return true
+    }
+    false
+}
+
+priv fn App.handle_event(mut a: App, mut e: Event, r: teleskop.Refresher) needs { X11, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match e.kind {
+        k if k == KEY_PRESS => a.handle_press(mut e, r)
+        k if k == BUTTON_PRESS => a.handle_button(e, r)
+        k if k == MOTION => {
+            if !a.window.mouse_moved(e) { return }
+            if a.window.spot(e) is .Row(at) { a.point_at(at) }
+        }
+        k if k == SELECTION_NOTIFY => {
+            a.edit.insert(a.clipboard.take_pasted())
+            a.text_changed()
+        }
+        k if k == EXPOSE => a.needs_drawing = true
+        _ => {}
+    }
+}
+
+/// Selects the row under the mouse. `at` counts from the first row on screen.
+priv fn App.point_at(mut a: App, at: u64) {
+    a.launcher.select(a.launcher.first + at)
+    a.needs_drawing = true
+}
+
+priv fn App.handle_button(mut a: App, e: Event, r: teleskop.Refresher) needs { X11, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match e.detail {
+        // X11 reports each notch of the wheel as a button.
+        4 => a.move_selection(-1)
+        5 => a.move_selection(1)
+        1 => match a.window.spot(e) {
+            .Outside => a.hide()
+            .Panel => {}
+            .Row(at) => if a.launcher.first + at < a.launcher.items.len() {
+                a.point_at(at)
+                a.choose(e.state & CONTROL != 0, r)
+            }
+        }
+        _ => if a.window.spot(e) == .Outside { a.hide() }
+    }
+}
+
+priv fn App.handle_press(mut a: App, mut e: Event, r: teleskop.Refresher) needs { X11, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let key = a.window.read_key(mut e)
+    if key.ctrl && key.sym == 'v' {
+        a.clipboard.request()
+        return
+    }
+    match handle_key(key, mut a.edit) {
+        .Edit => a.text_changed()
+        .Move(by) => a.move_selection(by)
+        .Choose(alternative) => a.choose(alternative, r)
+        .Back => if a.launcher.back() { a.show_launcher_text() } else { a.hide() }
+        .Ignore => {}
+    }
+}
+
+priv fn App.move_selection(mut a: App, by: i64) {
+    a.launcher.move_selection(by)
+    a.needs_drawing = true
+}
+
+priv fn App.text_changed(mut a: App) {
+    // The caret may have moved without a change, and then the selection should stay.
+    if a.edit.text != a.launcher.text { a.launcher.set_text(a.edit.text) }
+    a.motion.jump(a.launcher)
+    a.needs_drawing = true
+}
+
+/// After the launcher itself went back a step.
+priv fn App.show_launcher_text(mut a: App) {
+    a.edit.text = a.launcher.text.clone()
+    a.edit.end()
+    a.motion.jump(a.launcher)
+    a.needs_drawing = true
+}
+
+priv fn App.choose(mut a: App, alternative: bool, r: teleskop.Refresher) needs { X11, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    a.needs_drawing = true
+    // Already chosen, and about to hide.
+    if a.hide_at is .Some(_) { return }
+    match a.launcher.choose(alternative) {
+        // Either there was nothing to choose, or the rows are now a question.
+        .Stay => a.motion.jump(a.launcher)
+        .Do(action) => a.perform(action, r)
+    }
+}
+
+priv fn App.perform(mut a: App, action: teleskop.Action, r: teleskop.Refresher) needs { X11, std.sys.Process, std.sys.Clock } {
+    match action {
+        .Copy(text) => {
+            a.clipboard.put(text)
+            a.say_and_hide("Copied")
+        }
+        .Refresh => {
+            r.request(mut a.refresh)
+            a.say_and_hide("Looking for new apps and files")
+        }
+        .Quit => a.running = false
+        other => {
+            let command = teleskop.command_for(other, std.os.target()) ?? return
+            if teleskop.start(command) { a.hide() } else { a.launcher.notice = "Could not find '${command[0]}'" }
+        }
+    }
+}
+
+priv fn App.say_and_hide(mut a: App, words: str) needs { std.sys.Clock } {
+    a.launcher.notice = words.clone()
+    a.hide_at = .Some(std.sys.Clock.now() + NOTICE_NS)
+}

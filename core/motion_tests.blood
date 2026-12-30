@@ -1,0 +1,28 @@
+namespace teleskop
+
+priv const FRAME_NS: u64 = 8_000_000
+
+test "the highlight glides to its row and then rests" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        let m = Motion {}
+        l.move_selection(1)
+        assert m.step(l, FRAME_NS)
+        assert m.selected > 0.0 && m.selected < 1.0
+        let frames: u64 = 1
+        while m.step(l, FRAME_NS) { frames += 1 }
+        assert m.selected == 1.0
+        assert frames * FRAME_NS < 150_000_000
+    }
+}
+
+test "new results appear in place" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.move_selection(9)
+        let m = Motion {}
+        m.jump(l)
+        assert !m.is_moving(l)
+        assert m.first == 2.0
+    }
+}

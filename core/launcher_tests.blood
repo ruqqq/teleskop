@@ -1,0 +1,117 @@
+/// These use the real plugins with made-up apps, on a disk that exists only in memory.
+namespace teleskop
+
+priv fn environment() -> Environment {
+    Environment {
+        os: .Linux
+        home: "/home/me"
+        config_dir: "/config"
+        cache_dir: "/cache"
+        data_dirs: ["/usr/share"]
+        config: Config.default("/home/me", .Linux)
+    }
+}
+
+fn launcher() -> Launcher needs { std.sys.Fs } {
+    for name in ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa"] {
+        let _ = (try {
+            std.sys.Fs.make_dir_all("/usr/share/applications")?
+            let entry = "[Desktop Entry]\nType=Application\nName=$name\n"
+            std.sys.Fs.write("/usr/share/applications/$name.desktop", std.bytes.of_str(entry))?
+        }).ok()
+    }
+    let env = environment()
+    Launcher.new(Plugins.start(env), History.load(env))
+}
+
+test "with nothing typed, all apps are listed" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        assert l.items.len() == 10
+        assert l.primary_label() == "Open"
+        assert l.alternative_label() == "Show in folder"
+    }
+}
+
+test "Enter launches the selected app" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.set_text("gamma")
+        assert l.choose(false) is .Do(.Launch("/usr/share/applications/Gamma.desktop"))
+        assert l.choose(true) is .Do(.Reveal("/usr/share/applications/Gamma.desktop"))
+    }
+}
+
+test "apps that are used often move up, also after a restart" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        assert l.items[0].title != "Kappa"
+        l.set_text("kappa")
+        let _ = l.choose(false)
+        l.set_text("")
+        assert l.items[0].title == "Kappa"
+        assert launcher().items[0].title == "Kappa"
+    }
+}
+
+test "the selection goes round, and the list scrolls to follow it" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.move_selection(-1)
+        assert l.selected == 9 && l.first == 2 && l.end() == 10
+        l.move_selection(1)
+        assert l.selected == 0 && l.first == 0
+        // Page Down stops at the end.
+        l.move_selection(8)
+        l.move_selection(8)
+        assert l.selected == 9
+    }
+}
+
+test "restarting asks first, and Enter twice cancels" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.set_text("restart")
+        assert l.choose(false) is .Stay
+        assert l.items.map { i => i.title.clone() } == ["Cancel", "Restart now"]
+        assert l.choose(false) is .Stay
+        assert l.items[0].title == "Restart"
+
+        let _ = l.choose(false)
+        l.move_selection(1)
+        assert l.choose(false) is .Do(.Run(_))
+    }
+}
+
+test "Escape clears the text, then hides the window" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.set_text("beta")
+        assert l.back() && l.text == ""
+        assert !l.back()
+    }
+}
+
+test "new plugins keep the selection" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.move_selection(3)
+        l.set_plugins(Plugins.start(environment()))
+        assert l.selected == 3
+    }
+}
+
+test "the web is always offered, and always last" {
+    provide { std.sys.MemFs } {
+        let l = launcher()
+        l.set_text("eta & co")
+        let last = l.items[l.items.len() - 1].clone()
+        assert last.kind == .Web
+        assert last.action == .Open("https://duckduckgo.com/?q=eta%20%26%20co")
+    }
+}
+
+test "file names are safe inside the command that shows them" {
+    let argv = command_for(.Reveal("/tmp/it's 100%.txt"), .Linux) ?? []
+    assert argv.contains("['file:///tmp/it%27s%20100%25.txt']")
+}

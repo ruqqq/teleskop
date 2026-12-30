@@ -1,0 +1,20 @@
+namespace teleskop
+
+test "settings left out keep their defaults" {
+    let c = Config.parse("hotkey = \"ctrl+space\"\n", "/home/me", .Linux)?
+    assert c.hotkey == "ctrl+space"
+    assert c.folders == ["/home/me"]
+}
+
+test "~ stands for the home folder" {
+    let c = Config.parse("folders = [\"~\", \"~/Music\", \"/data\"]", "/home/me", .Linux)?
+    assert c.folders == ["/home/me", "/home/me/Music", "/data"]
+}
+
+test "a mistake in the file gives the defaults" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.write("/config.toml", b"hotkey = ")?
+        assert Config.load("/config.toml", "/home/me", .Linux).hotkey == "alt+space"
+        assert Config.load("/missing.toml", "/home/me", .Linux).hotkey == "alt+space"
+    }
+}

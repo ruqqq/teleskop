@@ -1,0 +1,8 @@
+namespace teleskop
+
+test "long text loses its middle and stays valid" {
+    assert cut_middle("short", 10) == "short"
+    assert cut_middle("~/Documents/projects/teleskop", 11) == "~/Doc…eskop"
+    // Two bytes per letter: the cut must not land inside one.
+    assert cut_middle("éééééé", 6) == "é…éé"
+}

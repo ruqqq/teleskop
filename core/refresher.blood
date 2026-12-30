@@ -1,0 +1,71 @@
+/// Rebuilds the plugins in the background, so that looking through the disk never holds up typing.
+///
+/// Two channels connect the window and the worker: the window asks through one and gets new
+/// plugins back through the other.
+namespace teleskop
+
+/// The disk is looked at again when the window opens and the last look is at least this old.
+priv const STALE_AFTER_NS: u64 = 60_000_000_000
+
+/// `linear` means the compiler insists that it is closed, exactly once.
+pub linear struct Refresher {
+    pub requests: std.sync.Channel<bool>
+    pub results: std.sync.Channel<Plugins>
+}
+
+/// The window's side: when it last asked, and whether an answer is on its way.
+@derive(Copy)
+pub struct RefreshState {
+    pub waiting: bool = false
+    priv asked_at: u64 = 0
+}
+
+pub fn RefreshState.new() -> RefreshState { RefreshState {} }
+
+pub fn Refresher.open() -> Refresher {
+    Refresher { requests: std.sync.Channel.new(1), results: std.sync.Channel.new(1) }
+}
+
+/// The worker, to be run in a `fork`: answers each request with one set of plugins, and returns
+/// after `stop`. It takes the channels one by one because a `fork` may borrow a channel from
+/// outside, but not a struct of them.
+pub fn refresh_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<Plugins>, env: Environment) needs { std.sys.Fs } {
+    while (try requests.recv()) is .Ok(_) {
+        let _ = results.send(Plugins.refresh(env))
+    }
+}
+
+/// Asks for new plugins, unless some are already on their way.
+pub fn Refresher.request(r: Refresher, mut state: RefreshState) needs { std.sys.Clock } {
+    if state.waiting { return }
+    state.waiting = r.requests.try_send(true).is_ok()
+    state.asked_at = std.sys.Clock.now()
+}
+
+/// Asks only if the last answer is getting old.
+pub fn Refresher.request_if_stale(r: Refresher, mut state: RefreshState) needs { std.sys.Clock } {
+    if std.sys.Clock.now() - state.asked_at >= STALE_AFTER_NS { r.request(mut state) }
+}
+
+/// The new plugins, if they are ready. Never waits.
+pub fn Refresher.take(r: Refresher, mut state: RefreshState) -> Option<Plugins> {
+    match move r.results.try_recv() {
+        .Ok(plugins) => {
+            state.waiting = false
+            .Some(plugins)
+        }
+        .Err(_) => .None
+    }
+}
+
+/// Tells the worker to end once it has finished what it is doing.
+pub fn Refresher.stop(r: Refresher) {
+    std.sync.Channel.close(r.requests)
+    std.sync.Channel.close(r.results)
+}
+
+pub fn Refresher.close(move r: Refresher) {
+    let Refresher { requests, results } = r
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move results)
+}

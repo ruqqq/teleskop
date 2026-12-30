@@ -1,0 +1,37 @@
+namespace teleskop_linux
+
+test "typing, moving and deleting work on whole characters" {
+    let t = TextEdit {}
+    t.insert("café")
+    t.insert("s")
+    t.left()
+    t.backspace()
+    assert t.text == "cafs"
+    t.insert("é")
+    t.home()
+    t.delete()
+    assert t.text == "afés"
+    t.end()
+    t.backspace()
+    t.backspace()
+    assert t.text == "af" && t.caret == 2
+}
+
+test "the ends of the text are safe" {
+    let t = TextEdit {}
+    t.left()
+    t.right()
+    t.backspace()
+    t.delete()
+    t.backspace_word()
+    assert t.text.is_empty() && t.caret == 0
+}
+
+test "Ctrl+Backspace removes one word" {
+    let t = TextEdit {}
+    t.insert("open my  file ")
+    t.backspace_word()
+    assert t.text == "open my  "
+    t.backspace_word()
+    assert t.text == "open "
+}

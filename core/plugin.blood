@@ -1,0 +1,71 @@
+/// The plugin contract. Read this file first: everything Teleskop can find or do is a `Plugin`.
+///
+/// A plugin gets a `Search` (what the user typed) and adds `Item`s to it (rows to show).
+/// It never draws and never runs anything itself. Each item carries an `Action`, plain data that
+/// says what Enter should do, so a plugin can be tested without a window.
+///
+/// To add one, copy `plugins/web.blood`, then list it in `registry.blood`.
+namespace teleskop
+
+/// A trait is Blood's word for an interface.
+pub trait Plugin {
+    /// Called on every keystroke, so keep it fast: do slow work once, when the plugin is built.
+    fn search(p: Self, mut s: Search)
+}
+
+/// What a row is. The windows use it for the label on the right and the colour of the tile.
+@derive(Copy, Eq, Show)
+pub enum Kind { App, File, Folder, Command, Answer, Web }
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .App => "Application"
+        .File => "File"
+        .Folder => "Folder"
+        .Command => "Command"
+        .Answer => "Answer"
+        .Web => "Web"
+    }
+}
+
+/// What happens when the user picks a row.
+@derive(Eq, Show)
+pub enum Action {
+    /// Open a file, folder or web address with whatever the desktop uses for it.
+    Open { target: str }
+    /// Start an installed application: a `.desktop` file on Linux, an `.app` bundle on macOS.
+    Launch { path: str }
+    /// Show a file selected in its folder.
+    Reveal { path: str }
+    /// Run a program. The first word is the program, the rest are its arguments.
+    Run { argv: Vec<str> }
+    /// Put text on the clipboard.
+    Copy { text: str }
+    /// Look for new apps and files now.
+    Refresh
+    /// Stop Teleskop.
+    Quit
+}
+
+/// One row in the results.
+pub struct Item {
+    pub title: str
+    pub subtitle: str = ""
+    pub kind: Kind
+    /// Higher is better. Start from `s.score(title)` so that plugins rank fairly together.
+    pub score: i64
+    /// What Enter does.
+    pub action: Action
+    /// What Ctrl+Enter (Cmd+Enter on macOS) does, with the words to describe it.
+    pub alt: Option<Alternative> = .None
+    /// Ask "are you sure?" before doing it. For anything that could lose work.
+    pub ask_first: bool = false
+}
+
+pub struct Alternative {
+    pub label: str
+    pub action: Action
+}
+
+/// Names an item in the history, so that picking it often moves it up.
+pub fn Item.key(it: Item) -> str { "${it.kind}:${it.title}:${it.subtitle}" }
