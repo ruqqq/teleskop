@@ -55,6 +55,7 @@ install_macos() {
 <plist version="1.0"><dict>
     <key>Label</key><string>teleskop</string>
     <key>ProgramArguments</key><array><string>$app/Contents/MacOS/teleskop</string><string>background</string></array>
+    <key>EnvironmentVariables</key><dict><key>MallocLargeCache</key><string>0</string></dict>
     <key>RunAtLoad</key><true/>
     <key>ProcessType</key><string>Interactive</string>
 </dict></plist>

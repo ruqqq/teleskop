@@ -11,6 +11,9 @@
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <!-- No icon in the Dock and no menu bar of its own. -->
     <key>LSUIElement</key><true/>
+    <!-- Makes macOS take back freed memory at once. It would otherwise keep what a scan of the disk
+         used, tens of megabytes, in case it is wanted again soon. -->
+    <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>
     <key>NSHighResolutionCapable</key><true/>
     <!-- Shown when macOS asks whether Teleskop may read these folders. -->
     <key>NSDesktopFolderUsageDescription</key><string>So that you can find files on your desktop. Only their names are read, and they stay on this Mac.</string>

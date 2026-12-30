@@ -36,7 +36,7 @@ pub fn FileIndex.decode(bytes: [u8]) -> Option<FileIndex> {
     if rows > MAX_ROWS * 2 || bytes.len() < start + rows * 9 { return .None }
     let names = bytes[start + rows * 9..]
 
-    let ix = FileIndex.empty()
+    let ix = FileIndex.with_room(rows, names.len())
     ix.names.push_bytes(names)
     let name_start: u32 = 0
     for row in 0..rows {

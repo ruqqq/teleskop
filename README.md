@@ -167,6 +167,7 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 | Key press to new results drawn | 4 to 18 ms | 3 to 15 ms |
 | Looking through the whole disk, in the background | about 1 s | about 2 s of processor time, more the first time |
 | Processor use while hidden | none | under 0.1% |
+| Memory while hidden | not measured | about 40 MB, or 65 MB once the window has been used, with 512,000 files listed |
 
 ## Known limits
 
@@ -179,7 +180,7 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 
 ## Make a release
 
-`macos/release.sh` builds, signs and notarizes the disk image; the top of the file says what it needs. The version is in `macos/package.blood`.
+`macos/release.sh` builds, signs and notarizes the disk image; the top of the file says what it needs. The version says when it was released: year, month, then day and hour together. `2026.12.3014` is 30 December 2026 at 14:00, and `2027.1.509` is 5 January at 09:00, because no part may start with a zero. It is in the three `package.blood` files.
 
 ## Licence
 

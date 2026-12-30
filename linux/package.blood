@@ -4,7 +4,7 @@
 /// already has installed, so building needs no `-dev` packages.
 Package {
     name: "teleskop_linux"
-    version: "0.1.0"
+    version: "2026.12.3014"
     entry: "teleskop_linux.main"
     deps: [Dep { name: "teleskop", caps: [.Env, .Fs, .Process, .Clock] }]
     ffi: Ffi {

@@ -40,7 +40,8 @@ pub fn start(argv: Vec<str>) -> bool needs { std.sys.Process } {
     // The shell starts the program in the background and ends at once. Waiting for the shell is
     // then quick, and the system rather than Teleskop looks after the program.
     let cmd = std.sys.command("/bin/sh")
-    let script = "command -v \"$$1\" >/dev/null || exit 127; \"$$@\" &"
+    // `MallocLargeCache` is meant for Teleskop only; see macos/bundle/Info.plist.
+    let script = "unset MallocLargeCache; command -v \"$$1\" >/dev/null || exit 127; \"$$@\" &"
     for word in ["-c", script, "sh"] { std.sys.arg(mut cmd, word) }
     for word in argv { std.sys.arg(mut cmd, word) }
     let options = std.sys.SpawnOptions {

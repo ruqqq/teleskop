@@ -26,7 +26,8 @@ priv fn stays_put(program: str) -> bool {
     program.starts_with("/") && !program.starts_with("/Volumes/") && !program.contains("/AppTranslocation/")
 }
 
-/// `background` keeps the window closed at login.
+/// `background` keeps the window closed at login. `MallocLargeCache` saves memory; the app's
+/// Info.plist, which says how, is not read when a program is started this way.
 priv fn launch_agent(program: str) -> str {
     let safe = program.replace("&", "&amp;").replace("<", "&lt;")
     """
@@ -35,6 +36,7 @@ priv fn launch_agent(program: str) -> str {
     <plist version="1.0"><dict>
         <key>Label</key><string>teleskop</string>
         <key>ProgramArguments</key><array><string>$safe</string><string>background</string></array>
+        <key>EnvironmentVariables</key><dict><key>MallocLargeCache</key><string>0</string></dict>
         <key>RunAtLoad</key><true/>
         <key>ProcessType</key><string>Interactive</string>
     </dict></plist>

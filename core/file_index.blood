@@ -52,6 +52,29 @@ pub fn FileIndex.scan(roots: Vec<str>, skip: Vec<str>) -> FileIndex needs { std.
         }
         at += 1
     }
+    ix.compact()
+}
+
+/// Lists that grow take up to twice the room they need. With this many rows, that is worth a copy.
+priv fn FileIndex.compact(ix: FileIndex) -> FileIndex {
+    let out = FileIndex.with_room(ix.len(), ix.names.len())
+    out.names.push_bytes(ix.names.view_of())
+    for row in 0..ix.len() {
+        out.ends.push(ix.ends[row])
+        out.parents.push(ix.parents[row])
+        out.masks.push(ix.masks[row])
+        out.folders.push(ix.folders[row])
+    }
+    out
+}
+
+/// Empty, with exactly enough room for `rows` rows whose names take `bytes` in total.
+fn FileIndex.with_room(rows: u64, bytes: u64) -> FileIndex {
+    let ix = FileIndex { names: std.bytes.Bytes.with_capacity(bytes), ends: [], parents: [], masks: [], folders: [] }
+    ix.ends.reserve(rows)
+    ix.parents.reserve(rows)
+    ix.masks.reserve(rows)
+    ix.folders.reserve(rows)
     ix
 }
 
@@ -94,6 +117,10 @@ pub fn FileIndex.path(ix: FileIndex, row: u64) -> str {
 
 /// Points lost for each folder a row is inside, so `~/Documents` beats one buried in a project.
 priv const DEPTH_COST: i64 = 4
+
+/// Points for each letter of a word that is only in a folder above. Slightly less than the weakest
+/// match in the name itself (see `is_close`), because the name is what people look for.
+priv const FOLDER_POINTS: i64 = 20
 
 /// Deeper than this makes no further difference.
 priv const MAX_DEPTH: u8 = 10
@@ -139,6 +166,11 @@ pub fn FileIndex.search(ix: FileIndex, text: str, limit: u64) -> Vec<FileHit> {
         }
         matched[row] = above | own
         if own != 0 && matched[row] == all_words {
+            // Words found only in a folder above count too. Otherwise a long name that happens to
+            // have the letters of every word would beat `teleskop/core` for "tele core".
+            for i in 0..words.len() {
+                if (own.to_u32() >> i.to_u32()) & 1 == 0 { score += words[i].len().to_i64() * FOLDER_POINTS }
+            }
             best.offer(FileHit { row, score: score - depths[row].to_i64() * DEPTH_COST })
         }
     }

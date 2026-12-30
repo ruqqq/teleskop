@@ -103,6 +103,9 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio
             }
             for todo in app.take_todo() { s.perform(todo, mut app, mut scene, mut window, refresher, env) }
             if !s.visible {
+                // Taken now rather than at the next opening, so that two file lists don't sit in
+                // memory until then.
+                s.take_plugins(mut app, mut scene, refresher)
                 match settings.look(env) {
                     .Same => {}
                     .Mistake(words) => s.news = words
@@ -165,11 +168,16 @@ priv fn Session.each_turn(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>
         s.hide()
         return
     }
+    s.take_plugins(mut app, mut scene, r)
+    s.move_on(mut app, mut scene)
+}
+
+/// Uses what the background scan found, if it is done.
+priv fn Session.take_plugins(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, r: teleskop.Refresher) {
     if r.take(mut s.refresh) is .Some(plugins) {
         app.launcher.set_plugins(plugins)
         scene.invalidate()
     }
-    s.move_on(mut app, mut scene)
 }
 
 /// The next step of a glide, if there is one.
@@ -211,7 +219,7 @@ needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
 }
 
 priv fn Session.show(mut s: Session, mut app: App, mut scene: ui.Scene<Msg>, mut window: ui.Window, r: teleskop.Refresher) needs { ui.WindowHost, std.sys.Clock } {
-    if r.take(mut s.refresh) is .Some(plugins) { app.launcher.set_plugins(plugins) }
+    s.take_plugins(mut app, mut scene, r)
     r.request_if_stale(mut s.refresh)
     app.launcher.set_text("")
     app.launcher.notice = s.news.clone()

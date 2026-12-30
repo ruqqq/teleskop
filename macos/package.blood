@@ -1,7 +1,7 @@
 /// The macOS program: a floating panel drawn by Blood's own `ui` package.
 Package {
     name: "teleskop_macos"
-    version: "0.1.0"
+    version: "2026.12.3014"
     entry: "teleskop_macos.main"
     deps: [
         Dep { name: "teleskop", caps: [.Env, .Fs, .Process, .Clock] }
