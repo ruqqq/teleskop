@@ -14,6 +14,9 @@ pub struct Environment {
     /// Where this program itself is.
     pub program: str = ""
     pub config: Config
+    /// Linux only: the desktop's icon theme. The window fills it in, because the desktop has to
+    /// be asked for it. Until then it is the one GTK programs use if they aren't told either.
+    pub icon_theme: str = "Adwaita"
 }
 
 pub fn Environment.read() -> Environment needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

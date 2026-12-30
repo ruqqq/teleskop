@@ -28,6 +28,9 @@ pub struct App {
     priv window: Window
     priv clipboard: Clipboard
     priv launcher: teleskop.Launcher
+    priv icons: Icons
+    /// Whether some rows may still be without their picture.
+    priv icons_missing: bool = true
     priv edit: TextEdit = TextEdit {}
     priv motion: teleskop.Motion = teleskop.Motion {}
     priv animations: bool
@@ -45,7 +48,7 @@ pub struct App {
 }
 
 /// Runs until asked to quit. Returns `false` if it couldn't start.
-pub fn run(env: teleskop.Environment, listener: std.os.Fd) -> bool
+pub fn run(move env: teleskop.Environment, listener: std.os.Fd) -> bool
 needs { X11, Cairo, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Poll, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
     let d = X11.open(.None) ?? {
         std.sys.Stdio.eprintln("teleskop: no X11 screen. On Wayland this needs XWayland.")
@@ -59,9 +62,12 @@ needs { X11, Cairo, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, s
         return false
     }
     teleskop.write_first_settings(env.config_path())
+    // Read once: a change of theme shows after a restart.
+    if desktop_icon_theme(d) is .Some(theme) { env.icon_theme = theme }
     let app = App {
         d
         clipboard: Clipboard.open(d, window.id)
+        icons: Icons.new(window.pixel_scale())
         window
         launcher: teleskop.Launcher.new(teleskop.Plugins.start(env), teleskop.History.load(env))
         animations: env.config.animations
@@ -126,6 +132,7 @@ fails { std.sys.IoError } {
     while a.running {
         a.handle_events(r)
         a.each_turn(r)
+        a.load_icon()
         // Handling an event can bring in more of them, which the wait below would not notice.
         if X11.pending(a.d) > 0 { continue }
         ready.clear()
@@ -138,6 +145,7 @@ fails { std.sys.IoError } {
 
 /// How long nothing needs doing, or `.None` for "until something happens".
 priv fn App.longest_wait(a: App) -> Option<u64> {
+    if a.icons_missing { return .Some(0) }
     if !a.window.visible { return .None }
     if a.motion.is_moving(a.launcher) || !a.window.has_input { return .Some(FRAME_NS) }
     if a.refresh.waiting || a.hide_at is .Some(_) { return .Some(CHECK_NS) }
@@ -165,9 +173,19 @@ priv fn App.each_turn(mut a: App, r: teleskop.Refresher) needs { X11, Cairo, std
     }
     a.last_frame = now
     if a.needs_drawing {
-        a.window.draw(a.launcher, a.edit.caret, a.motion)
+        a.window.draw(a.launcher, a.icons, a.edit.caret, a.motion)
         a.needs_drawing = false
+        // Whatever changed may have brought new rows.
+        a.icons_missing = true
     }
+}
+
+/// Loads one picture, so that a key press never waits for more than that. Also runs while the
+/// window is hidden, so that the apps have theirs before it first opens.
+priv fn App.load_icon(mut a: App) needs { Cairo } {
+    if !a.icons_missing { return }
+    a.icons_missing = a.icons.load_next(a.launcher)
+    if a.icons_missing { a.needs_drawing = true }
 }
 
 priv fn App.show(mut a: App, r: teleskop.Refresher) needs { X11, std.sys.Clock } {

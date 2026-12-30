@@ -1,0 +1,45 @@
+/// Asks the desktop which icon theme it uses. GNOME, KDE, Xfce and others all publish their
+/// settings to X11 programs in the same way, called XSETTINGS.
+/// https://specifications.freedesktop.org/xsettings-spec/latest/
+namespace teleskop_linux
+
+/// The theme's name, or `.None` if the desktop doesn't say.
+pub fn desktop_icon_theme(d: Display) -> Option<str> needs { X11 } {
+    let owner = X11.selection_owner(d, X11.atom(d, c"_XSETTINGS_S0", 0))
+    if owner == 0 { return .None }
+    let bytes = Vec.filled(65536, 0u8)
+    let size = bytes.len().to_i32()
+    let count = X11.read_property(d, owner, X11.atom(d, c"_XSETTINGS_SETTINGS", 0), mut bytes, size, 0)
+    text_setting(bytes[..count.to_u64()], "Net/IconThemeName")
+}
+
+/// Finds a setting that is a text. The settings are packed one after another: a type (0 number,
+/// 1 text, 2 colour), the name, a counter, then the value, with gaps that round up to four bytes.
+fn text_setting(bytes: [u8], wanted: str) -> Option<str> {
+    // The first byte says which way round numbers are written. 0 is the way of every PC.
+    if bytes.len() < 12 || bytes[0] != 0 { return .None }
+    let at: u64 = 12
+    while at + 4 <= bytes.len() {
+        let kind = bytes[at]
+        let name_start = at + 4
+        let name_end = name_start + std.bytes.load_u16_le(bytes, at + 2).to_u64()
+        let value = rounded_up(name_end) + 4
+        if value + 4 > bytes.len() { return .None }
+        let number = std.bytes.load_u32_le(bytes, value).to_u64()
+        let is_wanted = std.text.from_utf8_lossy(bytes[name_start..name_end]) == wanted
+        match kind {
+            0 => at = value + 4
+            1 => {
+                let end = value + 4 + number
+                if end > bytes.len() { return .None }
+                if is_wanted { return .Some(std.text.from_utf8_lossy(bytes[value + 4..end])) }
+                at = rounded_up(end)
+            }
+            2 => at = value + 8
+            _ => return .None
+        }
+    }
+    .None
+}
+
+priv fn rounded_up(n: u64) -> u64 { (n + 3) / 4 * 4 }

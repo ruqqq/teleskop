@@ -8,10 +8,10 @@ Package {
     entry: "teleskop_linux.main"
     deps: [Dep { name: "teleskop", caps: [.Env, .Fs, .Process, .Clock] }]
     ffi: Ffi {
-        symbols: ["X*", "setlocale", "teleskop_x_*", "cairo_*", "pango_*", "g_object_unref"]
+        symbols: ["X*", "setlocale", "teleskop_x_*", "cairo_*", "pango_*", "g_object_unref", "teleskop_load_icon"]
         linux: Link {
-            c_sources: ["x11_helpers.c"]
-            libs: ["X11", "Xrandr", "cairo", "pango-1.0", "pangocairo-1.0", "gobject-2.0"]
+            c_sources: ["x11_helpers.c", "icon_loader.c"]
+            libs: ["X11", "Xrandr", "cairo", "pango-1.0", "pangocairo-1.0", "gobject-2.0", "gdk_pixbuf-2.0"]
             ld_flags: ["-Lvendor/lib"]
         }
     }

@@ -5,13 +5,20 @@ namespace teleskop_linux
 /// Twice the normal size, as on a sharp screen.
 priv const PREVIEW_SCALE: f64 = 2.0
 
-pub fn save_preview(text: str, path: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, Cairo } {
+pub fn save_preview(text: str, path: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, X11, Cairo } {
     let env = teleskop.Environment.read()
+    // Without a screen there is no desktop to ask, and some icons will be missing.
+    if X11.open(.None) is .Some(d) {
+        if desktop_icon_theme(d) is .Some(theme) { env.icon_theme = theme }
+        let _ = X11.close(d)
+    }
     let l = teleskop.Launcher.new(teleskop.Plugins.refresh(env), teleskop.History.load(env))
     l.set_text(text)
     let (w, h) = ((window_width() * PREVIEW_SCALE).to_i32(), (window_height() * PREVIEW_SCALE).to_i32())
+    let icons = Icons.new(PREVIEW_SCALE)
+    while icons.load_next(l) {}
     let surface = Cairo.image_surface(ARGB, w, h)
-    Canvas.draw_on(surface, PREVIEW_SCALE, 0.0) { c => draw(c, l, View { caret: text.len() }) }
+    Canvas.draw_on(surface, PREVIEW_SCALE, 0.0) { c => draw(c, l, icons, View { caret: text.len() }) }
     let status: i32 = 1
     provide { std.mem.Arena } {
         if (try std.ffi.CStr.from_str(path)) is .Ok(name) { status = Cairo.write_png(surface, name) }

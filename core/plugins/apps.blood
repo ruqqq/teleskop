@@ -8,6 +8,8 @@ pub struct App {
     pub path: str
     /// Other words to find it by, such as "browser" for Firefox. Never shown.
     pub keywords: str = ""
+    /// Linux only: the picture's path, or nothing. macOS finds the picture from `path`.
+    pub icon: str = ""
 }
 
 pub struct Apps { priv apps: Vec<App> }
@@ -18,7 +20,9 @@ pub fn Apps.scan(env: teleskop.Environment) -> Apps needs { std.sys.Fs } {
     if env.os is .MacOs {
         Apps { apps: scan_macos(env.home) }
     } else {
-        Apps { apps: scan_linux(env.data_dirs) }
+        let apps = scan_linux(env.data_dirs)
+        find_icons(mut apps, env.icon_theme, env.home, env.data_dirs)
+        Apps { apps }
     }
 }
 
@@ -29,6 +33,7 @@ impl teleskop.Plugin for Apps {
             s.add(teleskop.Item {
                 title: app.name.clone()
                 kind: .App
+                icon: app.icon.clone()
                 // Launching apps is what a launcher is opened for most.
                 score: score + 30
                 action: .Launch(app.path.clone())

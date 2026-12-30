@@ -1,0 +1,159 @@
+/// Finds the picture for an app. A `.desktop` file only names its icon, such as `firefox`; the
+/// picture itself is in one of many folders, sorted by theme and size.
+/// https://specifications.freedesktop.org/icon-theme-spec/latest/
+namespace teleskop.apps
+
+/// The size to look for, in pixels: enough for a row on a sharp screen.
+priv const WANTED_SIZE: i64 = 64
+
+/// Every theme falls back on this one, and most apps put their icon in it.
+priv const LAST_THEME: str = "hicolor"
+
+/// Guards against themes that inherit from each other in a circle or without end.
+priv const MOST_THEMES: u64 = 12
+
+/// Turns the icon names in `apps` into paths. An app whose icon can't be found, or wouldn't be
+/// visible, is left with none and shows a letter instead.
+pub fn find_icons(mut apps: Vec<App>, theme: str, home: str, data_dirs: Vec<str>) needs { std.sys.Fs } {
+    let s = IconSearch {}
+    for app in apps { s.want(app.icon) }
+
+    let bases: Vec<str> = ["$home/.icons"]
+    for dir in data_dirs { bases.push(std.path.join(dir, "icons")) }
+    for name in theme_chain(theme, bases) {
+        // Most themes are in one place only, and trying their many folders everywhere takes time.
+        let places = bases.filter { base => std.sys.Fs.exists("$base/$name") ?? false }
+        for folder in theme_folders(name, places) {
+            for base in places { s.look_in("$base/$name/${folder.path}", folder.size) }
+        }
+        s.rank += 1
+    }
+    // Icons that belong to no theme.
+    for base in bases { s.look_in(base, WANTED_SIZE) }
+    s.look_in("/usr/share/pixmaps", WANTED_SIZE)
+
+    for app in mut apps { app.icon = s.path_of(app.icon) }
+}
+
+/// Goes through folders looking for many icons at once, so that each folder is read only once.
+priv struct IconSearch {
+    /// The best picture so far for each name, with an empty path if there is none yet.
+    found: Map<str, Candidate> = Map.new()
+    /// How many themes came before the one being looked through.
+    rank: i64 = 0
+}
+
+priv struct Candidate {
+    path: str = ""
+    /// Lower is better. An earlier theme always beats a better size in a later one.
+    distance: i64 = std.i64.MAX
+}
+
+priv fn IconSearch.want(mut s: IconSearch, icon: str) {
+    if is_usable_name(icon) { s.found.insert(without_ending(icon), Candidate {}) }
+}
+
+/// `-symbolic` icons are plain black shapes that a desktop colours in, unreadable on a dark window.
+priv fn is_usable_name(icon: str) -> bool {
+    !icon.is_empty() && !icon.starts_with("/") && !icon.ends_with("-symbolic")
+}
+
+priv fn IconSearch.look_in(mut s: IconSearch, folder: str, size: i64) needs { std.sys.Fs } {
+    for file in std.sys.Fs.list(folder) ?? [] {
+        let name = without_ending(file.name)
+        // The same name means there was no ending, so it isn't a picture.
+        if name == file.name { continue }
+        let best = (try s.found.get(name)).ok() ?? continue
+        let distance = s.rank * 1_000_000 + size_distance(size, file.name.ends_with(".svg"))
+        if distance >= best.distance { continue }
+        s.found.insert(name, Candidate { path: std.path.join(folder, file.name), distance })
+    }
+}
+
+priv fn IconSearch.path_of(s: IconSearch, icon: str) -> str {
+    // Some apps give the full path themselves.
+    if icon.starts_with("/") { return icon.clone() }
+    if !is_usable_name(icon) { return "" }
+    let best = (try s.found.get(without_ending(icon))).ok() ?? return ""
+    best.path.clone()
+}
+
+/// A larger picture shrinks well, a smaller one gets blurry. SVG pictures are sharp at any size,
+/// but one made for a small size has few details, so it comes after larger pictures.
+priv fn size_distance(size: i64, svg: bool) -> i64 {
+    if size >= WANTED_SIZE { return if svg { 0 } else { size - WANTED_SIZE + 1 } }
+    if svg { 5_000 - size } else { 10_000 - size }
+}
+
+/// Some apps write `Icon=name.png` although the ending should be left out. Other dots, as in
+/// `org.gnome.Calculator`, are part of the name.
+priv fn without_ending(name: str) -> str {
+    for ending in [".png", ".svg", ".xpm"] {
+        if name.ends_with(ending) { return name[..name.len() - ending.len()].clone() }
+    }
+    name.clone()
+}
+
+/// The theme, then the ones it falls back on, in order.
+priv fn theme_chain(theme: str, bases: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let chain: Vec<str> = []
+    let waiting: Vec<str> = [theme.clone()]
+    let at: u64 = 0
+    while at < waiting.len() && at < MOST_THEMES {
+        let name = waiting[at].clone()
+        at += 1
+        if name.is_empty() || name == LAST_THEME || chain.contains(name) { continue }
+        for line in read_theme(name, bases).lines() {
+            if line.starts_with("Inherits=") {
+                let parents = line["Inherits=".len()..].clone()
+                for parent in parents.split(",") { waiting.push(parent.trim().clone()) }
+                break
+            }
+        }
+        chain.push(name)
+    }
+    chain.push(LAST_THEME.clone())
+    chain
+}
+
+priv struct ThemeFolder { path: str, size: i64 }
+
+/// The folders a theme's `index.theme` describes, leaving out those that never hold an app's icon.
+priv fn theme_folders(theme: str, bases: Vec<str>) -> Vec<ThemeFolder> needs { std.sys.Fs } {
+    parse_theme(read_theme(theme, bases))
+}
+
+/// A theme may be spread over several places, but only one of them has the description.
+priv fn read_theme(theme: str, bases: Vec<str>) -> str needs { std.sys.Fs } {
+    for base in bases {
+        let text = std.sys.Fs.read_text("$base/$theme/index.theme") ?? continue
+        return text
+    }
+    ""
+}
+
+fn parse_theme(text: str) -> Vec<ThemeFolder> {
+    let folders: Vec<ThemeFolder> = []
+    let folder = ThemeFolder { path: "", size: 0 }
+    let scale: i64 = 1
+    let skip = true
+    // One more heading at the end finishes the last folder.
+    for line in "$text\n[end]".lines() {
+        if line.starts_with("[") {
+            if !skip { folders.push(ThemeFolder { path: folder.path.clone(), size: folder.size * scale }) }
+            folder = ThemeFolder { path: line.trim().replace("[", "").replace("]", ""), size: 0 }
+            scale = 1
+            skip = folder.path == "Icon Theme"
+            continue
+        }
+        let eq = line.find("=") ?? continue
+        let value = line[eq + 1..].trim()
+        match line[..eq].trim() {
+            "Size" => folder.size = std.num.parse_i64(value) ?? 0
+            "Scale" => scale = std.num.parse_i64(value) ?? 1
+            "Context" => if value is "MimeTypes" | "Emblems" | "Animations" | "International" { skip = true }
+            _ => {}
+        }
+    }
+    folders
+}

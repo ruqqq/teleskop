@@ -1,0 +1,18 @@
+namespace teleskop_linux
+
+/// Two settings as a desktop would publish them: the number `A` = 7 and the text `Name` = "Yaru".
+priv const SETTINGS: [u8; 48] = [
+    0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0
+    0, 0, 1, 0, 65, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0
+    1, 0, 4, 0, 78, 97, 109, 101, 0, 0, 0, 0, 4, 0, 0, 0, 89, 97, 114, 117
+]
+
+test "a text is found after a number" {
+    assert text_setting(SETTINGS, "Name") == .Some("Yaru")
+    assert text_setting(SETTINGS, "A") is .None
+    assert text_setting(SETTINGS, "Other") is .None
+}
+
+test "settings that are cut off are no trouble" {
+    for length in 0..SETTINGS.len() { assert text_setting(SETTINGS[..length], "Name") is .None }
+}
