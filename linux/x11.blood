@@ -224,7 +224,7 @@ pub extern service X11 {
     // From `x11_helpers.c`
     fn catch_errors() = "teleskop_x_catch_errors"
     fn take_error(d: Display) -> i32 = "teleskop_x_take_error"
-    fn take_property(d: Display, window: u64, property: u64, @ptr mut text: [u8], size: i32) -> i32 = "teleskop_x_take_property"
+    fn read_property(d: Display, window: u64, property: u64, @ptr mut bytes: [u8], size: i32, take: i32) -> i32 = "teleskop_x_read_property"
     fn dpi(d: Display) -> f64 = "teleskop_x_dpi"
     fn monitor_at(d: Display, root: u64, x: i32, y: i32, @ptr mut area: [i32]) -> i32 = "teleskop_x_monitor_at"
 }

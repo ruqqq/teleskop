@@ -54,6 +54,9 @@ pub struct Item {
     pub title: str
     pub subtitle: str = ""
     pub kind: Kind
+    /// The path of a picture to show, on Linux. Without one the row gets a coloured tile. macOS
+    /// shows the icon of the app that `action` launches.
+    pub icon: str = ""
     /// Higher is better. Start from `s.score(title)` so that plugins rank fairly together.
     pub score: i64
     /// What Enter does.

@@ -1,0 +1,81 @@
+namespace teleskop.apps
+
+/// Puts empty files on a disk that exists only in memory. Only their places matter here.
+priv fn put(paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in paths {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, [])?
+    }
+}
+
+priv fn put_theme(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/usr/share/icons/$name")?
+    std.sys.Fs.write("/usr/share/icons/$name/index.theme", std.bytes.of_str(text))?
+}
+
+priv fn icon_for(name: str) -> str needs { std.sys.Fs } {
+    let apps: Vec<App> = [App { name: "X", path: "/x.desktop", icon: name.clone() }]
+    find_icons(mut apps, "Pretty", "/home/me", ["/usr/share"])
+    apps[0].icon.clone()
+}
+
+priv const PRETTY: str = "[Icon Theme]\nInherits=Plain\n\n[48/apps]\nSize=48\n\n[48x2/apps]\nSize=48\nScale=2\n\n[256/apps]\nSize=256\n"
+priv const PLAIN: str = "[Icon Theme]\nInherits=Pretty\n\n[any/apps]\nSize=16\nType=Scalable\n"
+priv const HICOLOR: str = "[Icon Theme]\n\n[48x48/apps]\nSize=48\n"
+
+test "the theme comes first, then its parents, then hicolor, then no theme" {
+    provide { std.sys.MemFs } {
+        // `Pretty` and `Plain` inherit from each other, which must not go on for ever.
+        put_theme("Pretty", PRETTY)?
+        put_theme("Plain", PLAIN)?
+        put_theme("hicolor", HICOLOR)?
+        put(["/usr/share/pixmaps/old.xpm"])?
+        assert icon_for("old") == "/usr/share/pixmaps/old.xpm"
+        put(["/usr/share/icons/hicolor/48x48/apps/fox.png"])?
+        assert icon_for("fox") == "/usr/share/icons/hicolor/48x48/apps/fox.png"
+        put(["/usr/share/icons/Plain/any/apps/fox.svg"])?
+        assert icon_for("fox") == "/usr/share/icons/Plain/any/apps/fox.svg"
+        put(["/usr/share/icons/Pretty/48/apps/fox.png"])?
+        assert icon_for("fox") == "/usr/share/icons/Pretty/48/apps/fox.png"
+    }
+}
+
+test "of several sizes, the smallest that is large enough wins" {
+    provide { std.sys.MemFs } {
+        put_theme("Pretty", PRETTY)?
+        put(["/usr/share/icons/Pretty/48/apps/fox.png", "/usr/share/icons/Pretty/256/apps/fox.png"])?
+        assert icon_for("fox") == "/usr/share/icons/Pretty/256/apps/fox.png"
+        put(["/usr/share/icons/Pretty/48x2/apps/fox.png"])?
+        assert icon_for("fox") == "/usr/share/icons/Pretty/48x2/apps/fox.png"
+    }
+}
+
+test "a drawing made for a small size comes after a large picture, but before a small one" {
+    provide { std.sys.MemFs } {
+        put_theme("Pretty", PRETTY)?
+        put(["/usr/share/icons/Pretty/48/apps/fox.png", "/usr/share/icons/Pretty/48/apps/fox.svg"])?
+        assert icon_for("fox") == "/usr/share/icons/Pretty/48/apps/fox.svg"
+        put(["/usr/share/icons/Pretty/256/apps/fox.png"])?
+        assert icon_for("fox") == "/usr/share/icons/Pretty/256/apps/fox.png"
+    }
+}
+
+test "names with dots, endings and full paths work" {
+    provide { std.sys.MemFs } {
+        put_theme("hicolor", HICOLOR)?
+        put(["/usr/share/icons/hicolor/48x48/apps/org.gnome.Maps.png", "/home/me/.icons/mine.svg"])?
+        assert icon_for("org.gnome.Maps") == "/usr/share/icons/hicolor/48x48/apps/org.gnome.Maps.png"
+        assert icon_for("org.gnome.Maps.png") == "/usr/share/icons/hicolor/48x48/apps/org.gnome.Maps.png"
+        assert icon_for("mine") == "/home/me/.icons/mine.svg"
+        assert icon_for("/snap/fox/icon.png") == "/snap/fox/icon.png"
+    }
+}
+
+test "icons that are missing or only a black shape are left out" {
+    provide { std.sys.MemFs } {
+        put(["/usr/share/pixmaps/users-symbolic.svg"])?
+        assert icon_for("users-symbolic") == ""
+        assert icon_for("nowhere") == ""
+        assert icon_for("") == ""
+    }
+}

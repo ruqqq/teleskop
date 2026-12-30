@@ -51,18 +51,18 @@ pub struct View {
     pub see_through: bool = true
 }
 
-pub fn draw(c: Canvas, l: teleskop.Launcher, view: View) needs { Cairo } {
+pub fn draw(c: Canvas, l: teleskop.Launcher, icons: Icons, view: View) needs { Cairo } {
     let p = panel()
     if view.see_through { c.draw_shadow(p) } else { c.fill(p.grown(MARGIN), 0.0, teleskop.PANEL) }
     c.fill(p, teleskop.RADIUS, teleskop.PANEL)
     c.border(p, teleskop.RADIUS, teleskop.EDGE)
     c.draw_search(l, view.caret)
     c.draw_line(p.y + teleskop.SEARCH_HEIGHT)
-    c.clipped(list()) { c.draw_list(l, view.motion) }
+    c.clipped(list()) { c.draw_list(l, icons, view.motion) }
     c.draw_footer(l)
 }
 
-priv fn Canvas.draw_list(c: Canvas, l: teleskop.Launcher, m: teleskop.Motion) needs { Cairo } {
+priv fn Canvas.draw_list(c: Canvas, l: teleskop.Launcher, icons: Icons, m: teleskop.Motion) needs { Cairo } {
     if l.items.is_empty() {
         let _ = c.text("Nothing found", list(), Type { size: 14.0 }, teleskop.MUTED, .Center)
         return
@@ -71,7 +71,7 @@ priv fn Canvas.draw_list(c: Canvas, l: teleskop.Launcher, m: teleskop.Motion) ne
     // One more than fits, because while scrolling there is part of a row at each end.
     let top = m.first.to_u64()
     for row in top..std.num.min(top + teleskop.VISIBLE_ROWS + 1, l.items.len()) {
-        c.draw_row(row_rect(row.to_f64() - m.first), l.items[row])
+        c.draw_row(row_rect(row.to_f64() - m.first), l.items[row], icons)
     }
     c.draw_scrollbar(l, m)
 }
@@ -121,11 +121,16 @@ priv fn Canvas.draw_search(c: Canvas, l: teleskop.Launcher, caret: u64) needs { 
     c.fill(Rect { x, y: p.y + 18.0, w: 2.0, h: teleskop.SEARCH_HEIGHT - 36.0 }, 1.0, teleskop.ACCENT)
 }
 
-priv fn Canvas.draw_row(c: Canvas, r: Rect, item: teleskop.Item) needs { Cairo } {
+priv fn Canvas.draw_row(c: Canvas, r: Rect, item: teleskop.Item, icons: Icons) needs { Cairo } {
     let tile = Rect { x: r.x + 12.0, y: r.y + (r.h - 28.0) / 2.0, w: 28.0, h: 28.0 }
-    let badge = item.badge()
-    c.fill(tile, 7.0, item.kind.color())
-    let _ = c.text(badge, tile, Type { size: badge_size(badge), bold: true }, teleskop.TEXT, .Center)
+    if icons.get(item.icon) is .Some(icon) {
+        let space = tile.grown((ICON_SIZE - tile.w) / 2.0)
+        c.picture(icon, space.x, space.y)
+    } else {
+        let badge = item.badge()
+        c.fill(tile, 7.0, item.kind.color())
+        let _ = c.text(badge, tile, Type { size: badge_size(badge), bold: true }, teleskop.TEXT, .Center)
+    }
 
     let left = tile.x + tile.w + 12.0
     let right = r.x + r.w - 12.0

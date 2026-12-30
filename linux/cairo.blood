@@ -34,6 +34,8 @@ pub extern service Cairo {
     fn window_surface(d: Display, window: u64, visual: u64, width: i32, height: i32) -> Surface = "cairo_xlib_surface_create"
     fn image_surface(format: i32, width: i32, height: i32) -> Surface = "cairo_image_surface_create"
     fn write_png(s: Surface, path: std.ffi.CStr) -> i32 = "cairo_surface_write_to_png"
+    /// From `icon_loader.c`: a picture file as a square of `size` pixels.
+    fn load_icon(path: std.ffi.CStr, size: i32) -> Option<Surface> = "teleskop_load_icon"
     fn flush(s: Surface) = "cairo_surface_flush"
     fn free_surface(s: Surface) = "cairo_surface_destroy"
 
@@ -42,6 +44,10 @@ pub extern service Cairo {
     fn scale(p: Pen, x: f64, y: f64) = "cairo_scale"
     fn shift(p: Pen, x: f64, y: f64) = "cairo_translate"
     fn color(p: Pen, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    /// Paints with a picture instead of a colour. Its top left corner goes to `x`, `y`.
+    fn picture(p: Pen, s: Surface, x: f64, y: f64) = "cairo_set_source_surface"
+    fn save(p: Pen) = "cairo_save"
+    fn restore(p: Pen) = "cairo_restore"
     fn operator(p: Pen, how: i32) = "cairo_set_operator"
     fn paint(p: Pen) = "cairo_paint"
     /// Everything drawn between these two appears at once, so the window never flickers.

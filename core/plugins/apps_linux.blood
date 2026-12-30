@@ -35,6 +35,8 @@ pub fn parse_desktop_entry(text: str, path: str) -> Option<App> {
         match line[..eq].trim() {
             "Name" => app.name = value
             "Keywords" => app.keywords = value
+            // Only a name for now. `find_icons` turns it into a path.
+            "Icon" => app.icon = value
             "Type" => if value != "Application" { return .None }
             "NoDisplay" | "Hidden" => if value == "true" { return .None }
             _ => {}

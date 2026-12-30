@@ -113,9 +113,12 @@ pub fn Window.hide(mut w: Window) needs { X11 } {
     w.has_input = false
 }
 
-pub fn Window.draw(w: Window, l: teleskop.Launcher, caret: u64, motion: teleskop.Motion) needs { X11, Cairo } {
+/// Pixels to a point: 1 on an ordinary screen, 2 on a sharp one at 200%.
+pub fn Window.pixel_scale(w: Window) -> f64 { w.scale }
+
+pub fn Window.draw(w: Window, l: teleskop.Launcher, icons: Icons, caret: u64, motion: teleskop.Motion) needs { X11, Cairo } {
     let view = View { caret, motion, see_through: w.see_through }
-    Canvas.draw_on(w.surface, w.scale, w.cut()) { c => draw(c, l, view) }
+    Canvas.draw_on(w.surface, w.scale, w.cut()) { c => draw(c, l, icons, view) }
     let _ = X11.flush(w.d)
 }
 

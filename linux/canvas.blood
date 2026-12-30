@@ -5,6 +5,8 @@ namespace teleskop_linux
 @derive(Copy)
 pub struct Canvas {
     priv pen: Pen
+    /// Pixels to a point.
+    priv scale: f64
 }
 
 /// Text size and weight.
@@ -21,7 +23,7 @@ pub fn Canvas.draw_on(surface: Surface, scale: f64, cut: f64, draw: (Canvas) -> 
     Cairo.begin_group(pen)
     Cairo.scale(pen, scale, scale)
     Cairo.shift(pen, -cut, -cut)
-    draw(Canvas { pen })
+    draw(Canvas { pen, scale })
     Cairo.end_group(pen)
     Cairo.operator(pen, REPLACE)
     Cairo.paint(pen)
@@ -50,6 +52,17 @@ pub fn Canvas.clipped(c: Canvas, r: Rect, draw: () -> ()) needs { Cairo } {
     Cairo.clip(c.pen)
     draw()
     Cairo.unclip(c.pen)
+}
+
+/// Draws a picture whose pixels already have the right size, with its top left corner at `x`, `y`.
+pub fn Canvas.picture(c: Canvas, s: Surface, x: f64, y: f64) needs { Cairo } {
+    Cairo.save(c.pen)
+    Cairo.shift(c.pen, x, y)
+    // One pixel of the picture for one of the screen, so that it stays sharp.
+    Cairo.scale(c.pen, 1.0 / c.scale, 1.0 / c.scale)
+    Cairo.picture(c.pen, s, 0.0, 0.0)
+    Cairo.paint(c.pen)
+    Cairo.restore(c.pen)
 }
 
 /// A line one point wide around `r`, just inside it.

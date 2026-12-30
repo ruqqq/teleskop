@@ -60,7 +60,7 @@ pub fn Clipboard.request(c: Clipboard) needs { X11 } {
 pub fn Clipboard.take_pasted(c: Clipboard) -> str needs { X11 } {
     let bytes = [0u8; 1024]
     let size = bytes.len().to_i32()
-    let count = X11.take_property(c.d, c.window, c.names.incoming, mut bytes, size)
+    let count = X11.read_property(c.d, c.window, c.names.incoming, mut bytes, size, 1)
     let text = std.text.from_utf8_lossy(bytes[..count.to_u64()])
     text.replace("\r", "").replace("\n", " ").trim().clone()
 }

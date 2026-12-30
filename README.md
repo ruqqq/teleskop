@@ -173,7 +173,8 @@ Linux was measured with 12 cores and 462,000 files listed, on a virtual screen. 
 - On a Mac, "Lock Screen", "Sleep", a second display and refusing access to a folder haven't been tried yet. Please [report](https://github.com/ruqqq/teleskop/issues) what doesn't work.
 - "Lock Screen" on a Mac turns off the display. Whether it then asks for a password depends on your Lock Screen settings.
 - On Linux, Teleskop is tested on X11 only.
-- On Linux, apps show a coloured tile with a letter instead of their real icon. Files and folders do so on both systems.
+- Files, folders and commands show a coloured tile instead of an icon. On Linux so do the few apps whose icon can't be found.
+- On Linux, a new icon theme shows after you restart Teleskop.
 - On Linux, text you copied from Teleskop is gone when Teleskop quits, unless a clipboard manager runs.
 - Files that appear while Teleskop runs are found the next time you open it after a minute, or at once with "Refresh Teleskop".
 

@@ -53,15 +53,15 @@ int teleskop_x_take_error(Display *display) {
     return error;
 }
 
-// Copies up to `size` bytes of a window's property into `text`, removes the property, and returns
-// how many bytes were copied.
-int teleskop_x_take_property(Display *display, unsigned long window, unsigned long property,
-                             char *text, int size) {
+// Copies up to `size` bytes of a window's property into `text` and returns how many bytes were
+// copied. `take` also removes the property.
+int teleskop_x_read_property(Display *display, unsigned long window, unsigned long property,
+                             char *text, int size, int take) {
     unsigned long type = 0, count = 0, left = 0;
     unsigned char *data = NULL;
     int bits = 0, copied = 0;
     // X counts the length in units of four bytes. 0 is `AnyPropertyType`.
-    if (XGetWindowProperty(display, window, property, 0, size / 4, 1, 0, &type, &bits, &count,
+    if (XGetWindowProperty(display, window, property, 0, size / 4, take, 0, &type, &bits, &count,
                            &left, &data) == 0 && data) {
         if (bits == 8 && count <= (unsigned long)size) {
             memcpy(text, data, count);

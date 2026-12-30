@@ -1,0 +1,47 @@
+/// The apps' pictures. Loading one can take a few milliseconds, so they are loaded one at a time
+/// between other work, before they are needed where possible. A row whose picture isn't there
+/// yet shows its letter.
+namespace teleskop_linux
+
+/// How large a picture is in the window. It has an empty edge of its own, so at this size it
+/// looks as big as a tile. The same as on macOS.
+pub const ICON_SIZE: f64 = 34.0
+
+pub struct Icons {
+    /// By path. `.None` is a picture that can't be read, so that it isn't tried again.
+    priv loaded: Map<str, Option<Surface>> = Map.new()
+    /// In pixels.
+    priv size: i32
+}
+
+/// `scale` is how many pixels there are to a point.
+pub fn Icons.new(scale: f64) -> Icons { Icons { size: std.f64.ceil(ICON_SIZE * scale).to_i32() } }
+
+pub fn Icons.get(icons: Icons, path: str) -> Option<Surface> {
+    if path.is_empty() { return .None }
+    (try icons.loaded.get(path)).ok() ?? .None
+}
+
+/// Loads the first picture that `l` needs and that isn't there yet, starting with the rows on
+/// screen. Returns `false` once there is nothing left to load.
+pub fn Icons.load_next(mut icons: Icons, l: teleskop.Launcher) -> bool needs { Cairo } {
+    let path = icons.first_missing(l, l.first) ?? (icons.first_missing(l, 0) ?? return false)
+    let picture = load(path, icons.size)
+    icons.loaded.insert(path, picture)
+    true
+}
+
+priv fn Icons.first_missing(icons: Icons, l: teleskop.Launcher, from: u64) -> Option<str> {
+    for row in from..l.items.len() {
+        let path = l.items[row].icon
+        if !path.is_empty() && !icons.loaded.contains(path) { return .Some(path.clone()) }
+    }
+    .None
+}
+
+priv fn load(path: str, size: i32) -> Option<Surface> needs { Cairo } {
+    provide { std.mem.Arena } {
+        let name = (try std.ffi.CStr.from_str(path)).ok() ?? return .None
+        Cairo.load_icon(name, size)
+    }
+}
